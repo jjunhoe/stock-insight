@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>스톡인사이트 — 한국·미국 주식, 코인 분석</title>
+  <link rel="stylesheet" href="/app.css?v=4">
+</head>
+<body data-market="kr">
+  <header class="top">
+    <div class="brand"><span class="brand-mark"></span>스톡인사이트</div>
+    <div class="markets" role="tablist" aria-label="시장 선택">
+      <button type="button" role="tab" data-market="kr">한국</button>
+      <button type="button" role="tab" data-market="us">미국</button>
+      <button type="button" role="tab" data-market="coin">코인</button>
+    </div>
+    <div class="search">
+      <input id="q" type="search" autocomplete="off" placeholder="종목 검색" aria-label="종목 검색">
+      <ul id="results" class="results" hidden></ul>
+    </div>
+    <div class="account" id="account"></div>
+  </header>
+
+  <nav class="menu" aria-label="분석 메뉴">
+    <button type="button" data-tab="chart">차트·기술 지표</button>
+    <button type="button" data-tab="finance">재무·가치 분석</button>
+    <button type="button" data-tab="ai">AI 요약·해설</button>
+    <button type="button" data-tab="watch">관심 종목·알림</button>
+  </nav>
+
+  <div class="layout">
+    <aside class="rank">
+      <h2 id="rankTitle"></h2>
+      <ul id="rankList"></ul>
+    </aside>
+
+    <main>
+      <section class="symhead" id="symHead"></section>
+
+      <section class="panel" data-panel="chart" hidden>
+        <div class="toolbar">
+          <div class="seg" id="tfSeg">
+            <button type="button" data-tf="m15">15분</button>
+            <button type="button" data-tf="d">일</button>
+            <button type="button" data-tf="w">주</button>
+            <button type="button" data-tf="M">월</button>
+          </div>
+          <div class="chips" id="indChips">
+            <label><input type="checkbox" data-ind="ma5"><i style="--c:#f5b301"></i>이평 5</label>
+            <label><input type="checkbox" data-ind="ma20"><i style="--c:#ff5fa2"></i>이평 20</label>
+            <label><input type="checkbox" data-ind="ma60"><i style="--c:#35c28b"></i>이평 60</label>
+            <label><input type="checkbox" data-ind="ma120"><i style="--c:#8b8fff"></i>이평 120</label>
+            <label><input type="checkbox" data-ind="bb"><i style="--c:#6b7a90"></i>볼린저 밴드</label>
+            <label><input type="checkbox" data-ind="vol"><i style="--c:#4a5568"></i>거래량</label>
+            <label><input type="checkbox" data-ind="rsi"><i style="--c:#c792ea"></i>RSI</label>
+            <label><input type="checkbox" data-ind="macd"><i style="--c:#4fc3f7"></i>MACD</label>
+          </div>
+          <div class="chips" id="anaChips">
+            <span class="chiplabel">자동 분석</span>
+            <label><input type="checkbox" data-ind="sig"><i style="--c:#f5b301"></i>신호</label>
+            <label><input type="checkbox" data-ind="lv"><i style="--c:#f0465a"></i>지지·저항선</label>
+            <label><input type="checkbox" data-ind="tl"><i style="--c:#35c28b"></i>추세선</label>
+            <label><input type="checkbox" data-ind="pt"><i style="--c:#e6c84f"></i>패턴</label>
+          </div>
+          <div class="drawtools">
+            <span class="chiplabel">직접 그리기</span>
+            <div class="seg" id="drawSeg">
+              <button type="button" data-draw="h">수평선</button>
+              <button type="button" data-draw="t">추세선</button>
+              <button type="button" data-draw="undo">되돌리기</button>
+              <button type="button" data-draw="clear">모두 지우기</button>
+            </div>
+            <span class="muted" id="drawHint"></span>
+          </div>
+        </div>
+        <div class="chartwrap">
+          <div class="legend" id="legend"></div>
+          <div id="chart"></div>
+          <div class="state" id="chartState" hidden></div>
+        </div>
+        <div class="cards" id="indCards"></div>
+        <h3>그래프 자동 분석</h3>
+        <div class="ana" id="anaBox"></div>
+        <div class="aihead chartai">
+          <div>
+            <h3>AI 차트 해설</h3>
+            <p class="muted">지금 보고 있는 봉 종류의 흐름·선·패턴을 AI가 풀어 설명합니다. 예측이나 투자 권유가 아닙니다.</p>
+          </div>
+          <button type="button" class="btn primary" id="chartAiBtn">해설 만들기</button>
+        </div>
+        <div class="aibody" id="chartAiBody"></div>
+      </section>
+
+      <section class="panel" data-panel="finance" hidden>
+        <h3>주요 수치</h3>
+        <div class="infos" id="infos"></div>
+        <div id="finBox"></div>
+      </section>
+
+      <section class="panel" data-panel="ai" hidden>
+        <div class="aihead">
+          <div>
+            <h3>AI 요약·해설</h3>
+            <p class="muted">시세·지표·재무·뉴스를 AI가 읽고 정리합니다. 투자 권유가 아닌 정보 정리이며, 판단과 책임은 투자자 본인에게 있습니다.</p>
+          </div>
+          <button type="button" class="btn primary" id="aiBtn">요약 만들기</button>
+        </div>
+        <div class="aibody" id="aiBody"></div>
+        <h3>최근 뉴스</h3>
+        <ul class="news" id="newsList"></ul>
+      </section>
+
+      <section class="panel" data-panel="watch" hidden>
+        <div id="watchBox"></div>
+      </section>
+
+      <footer class="foot">
+        시세는 지연되거나 실제와 다를 수 있습니다. 이 서비스의 모든 내용은 정보 제공용이며 투자 권유가 아닙니다.
+        차트: <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts</a>
+      </footer>
+    </main>
+  </div>
+
+  <dialog id="authDlg">
+    <form method="dialog" class="dlg-close"><button aria-label="닫기">×</button></form>
+    <div class="seg full" id="authSeg">
+      <button type="button" data-mode="login">로그인</button>
+      <button type="button" data-mode="signup">회원가입</button>
+    </div>
+    <form id="authForm">
+      <label>이메일<input name="email" type="email" required autocomplete="email"></label>
+      <label data-only="signup">닉네임<input name="nickname" type="text" minlength="2" maxlength="20" autocomplete="nickname"></label>
+      <label>비밀번호<input name="password" type="password" required minlength="8" maxlength="72"></label>
+      <p class="err" id="authErr" hidden></p>
+      <button type="submit" class="btn primary wide" id="authSubmit">로그인</button>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts"></div>
+
+  <script src="/vendor/lightweight-charts.js"></script>
+  <script type="module" src="/js/app.js?v=3"></script>
+</body>
+</html>
