@@ -11,7 +11,9 @@
     "lab": "node server/lab/show.js",
     "test": "node --test server/lab/ server/broker/",
     "broker": "node server/broker/check.js",
-    "videos": "node server/lab/youtube.js"
+    "videos": "node server/lab/youtube.js",
+    "train": "node --max-old-space-size=10000 server/lab/learn.js",
+    "volumes": "node server/lab/volume.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",

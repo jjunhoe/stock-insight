@@ -10,13 +10,14 @@ import '../env.js';
 import { pathToFileURL } from 'node:url';
 import { initDb, pool, q } from '../db.js';
 import { BASE_RULES, checkSpec, findSignals } from './rules.js';
+import { loadBars, loadCodes } from './volume.js';
 
 export const HORIZONS = [5, 20, 60];
-const SPLIT = 20230101;
-const COST = { kr: 0.0035, us: 0.0025 }; // 왕복 비용 가정: 수수료 + 거래세(한국) + 체결 오차
+export const SPLIT = 20230101;
+export const COST = { kr: 0.0035, us: 0.0025 }; // 왕복 비용 가정: 수수료 + 거래세(한국) + 체결 오차
 const MIN_VALUE = { kr: 1e9, us: 5e6 }; // 20일 평균 거래대금 하한(원 / 달러). 실제로 사고팔기 어려운 종목 제외
 const CAP = 1; // 한 건의 수익은 ±100% 로 자른다. 몇 건의 폭등이 평균을 좌우하지 못하게
-const MIN_PEERS = 50; // 그날 비교할 종목이 이보다 적으면 쓰지 않는다
+export const MIN_PEERS = 50; // 그날 비교할 종목이 이보다 적으면 쓰지 않는다
 
 // 가격이 이어지지 않는 자리(반영 안 된 분할·긴 거래정지 뒤 재개)에서 잘라 따로 본다
 export function segments(c, market) {
@@ -33,8 +34,8 @@ export function segments(c, market) {
   return out;
 }
 
-// 한 구간에서 (1) 기준 평균에 들어갈 수익 (2) 규칙별 신호의 수익을 모은다
-export function scan(c, market, specs, onBase, onHit) {
+// 한 구간에서 사고팔 수 있는 날과 그날 산 결과. 규칙 검증과 AI 학습이 같은 잣대를 쓴다
+export function eligible(c, market) {
   const n = c.length;
   const ok = new Array(n).fill(false);
   let sum = 0;
@@ -46,6 +47,13 @@ export function scan(c, market, specs, onBase, onHit) {
   // 다음 날 상한가로 시작하면 살 수 없다고 본다(한국)
   const canBuy = (i) => ok[i] && i + 1 < n && !(market === 'kr' && c[i + 1].open / c[i].close >= 1.29);
   const ret = (i, h) => (i + h < n ? Math.min(CAP, c[i + h].close / c[i + 1].open - 1) : null);
+  return { ok, canBuy, ret };
+}
+
+// 한 구간에서 (1) 기준 평균에 들어갈 수익 (2) 규칙별 신호의 수익을 모은다
+export function scan(c, market, specs, onBase, onHit) {
+  const n = c.length;
+  const { ok, canBuy, ret } = eligible(c, market);
   for (let i = 0; i < n; i++) {
     if (!canBuy(i)) continue;
     HORIZONS.forEach((h, x) => {
@@ -131,18 +139,14 @@ export async function verifyMarket(market) {
     }
   }
   const specs = rules.map((r) => r.spec);
-  const codes = (await q('SELECT code FROM price_symbols WHERE market = ? AND bars >= 80 ORDER BY code', [market])).map((r) => r.code);
-  if (!codes.length) throw new Error(`${market} 시세가 없습니다. 먼저 npm run prices -- ${market}`);
+  const codes = await loadCodes(market);
+  if (!codes.length) throw new Error(`${market} 시세가 없습니다. 먼저 npm run prices, npm run volumes`);
   const base = HORIZONS.map(() => new Map()); // 날짜 → {s, n}
   const hits = rules.map(() => HORIZONS.map(() => []));
   const t0 = Date.now();
   let cuts = 0;
   for (let k = 0; k < codes.length; k++) {
-    const rows = await q(
-      'SELECT YEAR(d) * 10000 + MONTH(d) * 100 + DAY(d) AS day, o, h, l, c, v FROM price_bars WHERE market = ? AND code = ? ORDER BY d',
-      [market, codes[k]],
-    );
-    const c = rows.map((r) => ({ day: r.day, time: r.day, open: r.o, high: r.h, low: r.l, close: r.c, volume: Number(r.v) }));
+    const c = await loadBars(market, codes[k]);
     const segs = segments(c, market);
     cuts += Math.max(0, segs.length - 1);
     for (const s of segs) {
@@ -220,7 +224,7 @@ export async function results(market) {
   }
   const [info] = await q(
     `SELECT COUNT(*) AS symbols, SUM(bars) AS bars, DATE_FORMAT(MIN(first_d), '%Y-%m-%d') AS fromD, DATE_FORMAT(MAX(last_d), '%Y-%m-%d') AS toD
-     FROM price_symbols WHERE market = ? AND bars > 0`,
+     FROM price_symbols s WHERE market = ? AND bars >= 80 AND EXISTS (SELECT 1 FROM volume_factors f WHERE f.market = s.market AND f.code = s.code)`,
     [market],
   );
   return {

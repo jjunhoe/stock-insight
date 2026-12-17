@@ -94,7 +94,12 @@ async function saveOnce(market, code, bars, replace) {
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    if (replace) await conn.query('DELETE FROM price_bars WHERE market = ? AND code = ?', [market, code]);
+    if (replace) {
+      await conn.query('DELETE FROM price_bars WHERE market = ? AND code = ?', [market, code]);
+      // 분할·병합으로 과거 가격이 바뀌었으니 거래량 배수도 다시 찾게 한다
+      await conn.query('DELETE FROM volume_factors WHERE market = ? AND code = ?', [market, code]);
+      await conn.query('UPDATE price_symbols SET volume_at = NULL WHERE market = ? AND code = ?', [market, code]);
+    }
     for (let i = 0; i < bars.length; i += 1000) {
       const part = bars.slice(i, i + 1000).map((b) => [market, code, ...b]);
       await conn.query(

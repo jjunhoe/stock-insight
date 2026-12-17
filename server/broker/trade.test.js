@@ -41,6 +41,8 @@ beforeEach(async () => {
   user = { email: 'owner@example.test' };
   Object.assign(mock.state, { price: 1000, cash: 50_000, holdings: [], orders: [], sent: [], mode: 'ok' });
   process.env.TRADE_LIVE = '1';
+  process.env.TRADE_PIN = '135790';
+  process.env.SECONDARY_PIN = '246802';
   await db.q('DELETE FROM trade_orders');
 });
 
@@ -136,7 +138,21 @@ test('대기 중인 주문을 취소하면 한도가 돌아온다', async () => 
   assert.equal((await send('/cancel', { no, pin: '135790' })).status, 200);
   assert.equal((await buy({ qty: 9 })).status, 200);
 });
+test('예비 비밀번호도 되고, 둘 다 없거나 형식이 틀리면 막는다', async () => {
+  assert.equal((await buy({ qty: 1, pin: '246802' })).status, 200);
+  process.env.TRADE_PIN = '';
+  assert.equal((await buy({ qty: 1, pin: '246802' })).status, 200);
+  mock.state.sent = [];
+  await blocked(buy({ pin: '' }), 403);
+  assert.equal((await buy({ qty: 1, pin: '246802' })).status, 200); // 틀린 횟수 되돌리기
+  mock.state.sent = [];
+  process.env.SECONDARY_PIN = '12';
+  await blocked(buy({ pin: '12' }), 423);
+  process.env.SECONDARY_PIN = '';
+  await blocked(buy({ pin: '' }), 423);
+});
 test('비밀번호를 5번 틀리면 맞는 번호도 잠긴다', async () => {
   for (let i = 0; i < 5; i++) await blocked(buy({ pin: '000000' }), 403);
   await blocked(buy(), 429);
+  await blocked(buy({ pin: '246802' }), 429);
 });

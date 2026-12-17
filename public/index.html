@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>스톡인사이트 — 한국·미국 주식, 코인 분석</title>
-  <link rel="stylesheet" href="/app.css?v=6">
+  <link rel="stylesheet" href="/app.css?v=7">
 </head>
 <body data-market="kr">
   <header class="top">
@@ -13,6 +13,10 @@
       <button type="button" role="tab" data-market="kr">한국</button>
       <button type="button" role="tab" data-market="us">미국</button>
       <button type="button" role="tab" data-market="coin">코인</button>
+    </div>
+    <div class="markets modes" role="group" aria-label="투자 방식">
+      <button type="button" data-mode="short" title="5거래일 안팎">단타</button>
+      <button type="button" data-mode="long" title="60거래일 안팎">장투</button>
     </div>
     <div class="search">
       <input id="q" type="search" autocomplete="off" placeholder="종목 검색" aria-label="종목 검색">
@@ -23,6 +27,7 @@
 
   <nav class="menu" aria-label="분석 메뉴">
     <button type="button" data-tab="chart">차트·기술 지표</button>
+    <button type="button" data-tab="judge" id="judgeTab"></button>
     <button type="button" data-tab="finance">재무·가치 분석</button>
     <button type="button" data-tab="ai">AI 요약·해설</button>
     <button type="button" data-tab="lab">규칙 검증</button>
@@ -91,6 +96,10 @@
           <button type="button" class="btn primary" id="chartAiBtn">해설 만들기</button>
         </div>
         <div class="aibody" id="chartAiBody"></div>
+      </section>
+
+      <section class="panel" data-panel="judge" hidden>
+        <div id="judgeBox"></div>
       </section>
 
       <section class="panel" data-panel="finance" hidden>
@@ -170,6 +179,6 @@
   <div class="toasts" id="toasts"></div>
 
   <script src="/vendor/lightweight-charts.js"></script>
-  <script type="module" src="/js/app.js?v=6"></script>
+  <script type="module" src="/js/app.js?v=7"></script>
 </body>
 </html>

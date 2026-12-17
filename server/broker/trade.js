@@ -1,6 +1,6 @@
 // 주인 계좌 주문의 유일한 통로. 여기 있는 검사를 모두 지나야 증권사로 나간다.
 //  1. 이 컴퓨터에서 온 요청 + 주인 이메일로 로그인한 사람만
-//  2. TRADE_LIVE=1 일 때만(기본은 잠김) + 주문마다 비밀번호(TRADE_PIN)
+//  2. TRADE_LIVE=1 일 때만(기본은 잠김) + 주문마다 비밀번호(TRADE_PIN, 안 맞으면 예비 SECONDARY_PIN)
 //  3. 보유분 + 대기 중 매수 + 새 매수 ≤ TRADE_MAX_KRW, 빚(미수) 없이 가진 현금 안에서만
 //  4. 현재가에서 3% 넘게 불리한 가격은 거절(숫자 잘못 친 것), 하루 주문 20건까지
 //  5. 같은 주문 두 번 보내지 않기, 접수 여부를 모르는 주문이 있으면 새 주문 중지
@@ -30,19 +30,22 @@ export function isOwner(req) {
   // 프록시를 거친 요청(X-Forwarded-For)도 막는다: 공개 서버에 올려도 밖에서는 열리지 않는다
   return !!owner && req.user?.email === owner && LOCAL.has(req.socket.remoteAddress) && !req.headers['x-forwarded-for'];
 }
+// 쓸 수 있는 비밀번호: 형식이 맞는 것만. 둘 중 하나만 있어도 된다
+const pins = () => [process.env.TRADE_PIN, process.env.SECONDARY_PIN].filter((p) => /^\d{6,12}$/.test(p || ''));
 function lockReason() {
   if (!kis.configured(ENV)) return '.env 에 한국투자증권 실전 키와 계좌번호가 필요합니다.';
-  if (!/^\d{6,12}$/.test(process.env.TRADE_PIN || '')) return '.env 의 TRADE_PIN 에 숫자 6자리 이상을 정해 주세요.';
+  if (!pins().length) return '.env 의 TRADE_PIN 에 숫자 6~12자리를 정해 주세요.';
   if (process.env.TRADE_LIVE !== '1') return '준비가 되면 .env 의 TRADE_LIVE 를 1 로 바꾸고 서버를 다시 켜세요.';
   return null;
 }
 
-// 비밀번호 5번 틀리면 10분 잠금
+// 두 비밀번호를 합쳐 5번 틀리면 10분 잠금. 잠긴 동안에는 예비 비밀번호도 받지 않는다
 const pinFail = { n: 0, until: 0 };
 function checkPin(pin) {
   if (pinFail.until > Date.now()) throw new TradeError(429, '비밀번호를 여러 번 틀려 10분 동안 잠겼습니다');
   const h = (v) => crypto.createHash('sha256').update(String(v ?? '')).digest();
-  if (crypto.timingSafeEqual(h(pin), h(process.env.TRADE_PIN))) {
+  const given = h(pin);
+  if (pins().some((p) => crypto.timingSafeEqual(given, h(p)))) {
     pinFail.n = 0;
     return;
   }

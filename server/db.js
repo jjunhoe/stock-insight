@@ -105,8 +105,17 @@ const TABLES = [
     last_d DATE NULL,
     bars INT NOT NULL DEFAULT 0,
     synced_at DATETIME NULL,
+    volume_at DATETIME NULL,
     error VARCHAR(200) NULL,
     PRIMARY KEY (market, code)
+  )`,
+  // 거래량에 곱할 배수(분할·병합 보정). from_d 부터 다음 줄 전날까지 적용. 줄이 없는 종목은 검증에 쓰지 않는다
+  `CREATE TABLE IF NOT EXISTS volume_factors (
+    market ENUM('kr','us') NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    from_d DATE NOT NULL,
+    f DOUBLE NOT NULL,
+    PRIMARY KEY (market, code, from_d)
   )`,
   `CREATE TABLE IF NOT EXISTS price_bars (
     market ENUM('kr','us') NOT NULL,
@@ -173,6 +182,23 @@ const TABLES = [
     to_d DATE NULL,
     run_at DATETIME NOT NULL,
     PRIMARY KEY (market, rule_key, horizon, period)
+  )`,
+  // ── 단타(5일)·장투(60일) AI 의 성적표와, 가장 최근 거래일에 매긴 종목별 점수 ──
+  `CREATE TABLE IF NOT EXISTS ai_models (
+    market ENUM('kr','us') NOT NULL,
+    horizon SMALLINT NOT NULL,
+    score_d DATE NOT NULL,
+    metrics JSON NOT NULL,
+    trained_at DATETIME NOT NULL,
+    PRIMARY KEY (market, horizon)
+  )`,
+  `CREATE TABLE IF NOT EXISTS ai_scores (
+    market ENUM('kr','us') NOT NULL,
+    horizon SMALLINT NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    pct DOUBLE NOT NULL,
+    reasons JSON NOT NULL,
+    PRIMARY KEY (market, horizon, code)
   )`,
 ];
 

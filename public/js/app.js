@@ -26,6 +26,7 @@ const saved = (() => {
 })();
 const state = {
   market: ['kr', 'us', 'coin'].includes(saved.market) ? saved.market : 'kr',
+  mode: saved.mode === 'long' ? 'long' : 'short',
   sessions: {},
   ind: { ma5: true, ma20: true, ma60: true, ma120: false, bb: false, vol: true, rsi: true, macd: false, sig: true, lv: true, tl: true, pt: true, ...(saved.ind || {}) },
   user: null,
@@ -38,7 +39,7 @@ for (const m of ['kr', 'us', 'coin']) {
   const s = saved.sessions?.[m] || {};
   state.sessions[m] = {
     item: s.item?.code ? s.item : DEFAULT_ITEM[m],
-    tab: ['chart', 'finance', 'ai', 'lab', 'trade', 'watch'].includes(s.tab) ? s.tab : 'chart',
+    tab: ['chart', 'judge', 'finance', 'ai', 'lab', 'trade', 'watch'].includes(s.tab) ? s.tab : 'chart',
     tf: ['m15', 'd', 'w', 'M'].includes(s.tf) ? s.tf : 'd',
     finPeriod: 'annual',
   };
@@ -47,7 +48,7 @@ const ses = () => state.sessions[state.market];
 const item = () => ses().item;
 const itemKey = () => `${state.market}:${item().code}`;
 const save = () =>
-  localStorage.setItem('si.state', JSON.stringify({ market: state.market, sessions: state.sessions, ind: state.ind }));
+  localStorage.setItem('si.state', JSON.stringify({ market: state.market, sessions: state.sessions, ind: state.ind, mode: state.mode }));
 
 // ── 공통 도구 ──
 async function api(path, { method = 'GET', body } = {}) {
@@ -182,7 +183,7 @@ async function loadMine() {
 function setMarket(m) {
   state.market = m;
   document.body.dataset.market = m;
-  $$('.markets button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.market === m)));
+  $$('.markets [data-market]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.market === m)));
   $('#q').value = '';
   $('#q').placeholder = `${MARKET_NAME[m]} 종목 검색`;
   $('#results').hidden = true;
@@ -196,7 +197,7 @@ function setMarket(m) {
   loadQuote();
   setTab(ses().tab);
 }
-$$('.markets button').forEach((b) => (b.onclick = () => setMarket(b.dataset.market)));
+$$('.markets [data-market]').forEach((b) => (b.onclick = () => setMarket(b.dataset.market)));
 
 function selectItem(it) {
   ses().item = { market: state.market, code: it.code, name: it.name, sym: it.sym, ex: it.ex };
@@ -214,6 +215,7 @@ function setTab(tab) {
   $$('.menu button').forEach((b) => (b.dataset.tab === tab ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
   $$('.panel').forEach((p) => (p.hidden = p.dataset.panel !== tab));
   if (tab === 'chart') loadChart();
+  if (tab === 'judge') loadJudge();
   if (tab === 'finance') loadFinance();
   if (tab === 'ai') loadAi();
   if (tab === 'lab') loadLab();
@@ -356,9 +358,94 @@ function confirmOrder({ title, text, yes, path, body, done }) {
   dlg.showModal();
 }
 
+// ── 단타·장투: 봉 종류·이동평균선·검증 기간·AI 를 한 번에 바꾼다 ──
+const MODE = {
+  short: { name: '단타', days: 5, tf: 'd', ind: { ma5: true, ma20: true, ma60: false, ma120: false } },
+  long: { name: '장투', days: 60, tf: 'w', ind: { ma5: false, ma20: true, ma60: true, ma120: true } },
+};
+function renderMode() {
+  $$('.modes button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
+  $('#judgeTab').textContent = `${MODE[state.mode].name} AI`;
+}
+$$('.modes button').forEach((b) => (b.onclick = () => {
+  if (b.dataset.mode === state.mode) return;
+  state.mode = b.dataset.mode;
+  const m = MODE[state.mode];
+  Object.assign(state.ind, m.ind);
+  for (const s of Object.values(state.sessions)) s.tf = m.tf;
+  labH = m.days;
+  renderMode();
+  setTab(ses().tab);
+}));
+
+async function loadJudge() {
+  const key = `${itemKey()}:${state.mode}`;
+  const box = $('#judgeBox');
+  if (state.market === 'coin') return void (box.innerHTML = '<p class="muted">코인은 AI 대상이 아닙니다. 한국·미국 주식에서 볼 수 있습니다.</p>');
+  box.innerHTML = '<p class="muted">불러오는 중…</p>';
+  try {
+    const out = await api(`/lab/judge?${itemQuery(item(), { mode: state.mode })}`);
+    if (key === `${itemKey()}:${state.mode}`) renderJudge(out);
+  } catch (e) {
+    if (key === `${itemKey()}:${state.mode}`) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+  }
+}
+function renderJudge({ model: m, item: it, top }) {
+  const box = $('#judgeBox');
+  const { name, days } = MODE[state.mode];
+  if (!m) return void (box.innerHTML = '<p class="muted">아직 학습한 AI가 없습니다.</p>');
+  const pct = (v) => (v == null ? '-' : fmtPct(v * 100));
+  const good = m.verdict === 'pass';
+  const avoid = m.avoid.verdict === 'pass';
+  const why = (r) =>
+    r.rule
+      ? `${esc(r.name)} 신호 ${r.ago == null ? '없음' : r.ago ? `${r.ago}거래일 전` : '방금 뜸'}`
+      : r.rank == null
+        ? `${esc(r.name)} 자료 없음`
+        : `${esc(r.name)} <small>시장에서 ${r.rank >= 50 ? `높은 쪽 ${Math.max(1, 100 - r.rank)}%` : `낮은 쪽 ${Math.max(1, r.rank)}%`}</small>`;
+  const most = Math.max(...m.tenth.map((v) => Math.abs(v || 0)), 1e-9);
+  const row = (label, x) => `<tr><td><b>${label}</b></td><td><span class="verdict ${x.verdict}">${VERDICT[x.verdict][0]}</span></td>
+    <td class="${cls(x.select.edge)}">${pct(x.select.edge)}</td><td class="${cls(x.confirm.edge)}">${pct(x.confirm.edge)}</td><td>${pct(x.confirm.avgNet)}</td></tr>`;
+  box.innerHTML = `
+    ${good ? '' : `<p class="lockmsg"><b>이 ${name} AI는 아직 매수에 쓸 만큼 검증되지 않았습니다.</b> 높은 점수 종목이 앞으로 더 오른다고 보기에는 과거 성적이 부족합니다.${avoid ? ' 점수가 아주 낮은 종목이 나빴던 것은 두 기간 모두 확인됐습니다.' : ''}</p>`}
+    <div class="judge">
+      <div>
+        <h3>${esc(item().name)} · ${name} 점수</h3>
+        ${
+          it
+            ? `<div class="jscore"><b>${fmtNum(it.pct)}</b><span class="muted">/ 100</span></div>
+        <div class="jbar"><i style="width:${Math.max(1, it.pct)}%"></i></div>
+        <p class="muted">${esc(m.scoreD)} 종가 기준, ${fmtNum(m.symbols)}개 종목 가운데 순서입니다. 50이 중간이고, 오를 확률이 아닙니다.</p>
+        <h3>점수를 움직인 이유</h3>
+        <ul class="jwhy">${it.reasons.map((r) => `<li><span class="${r.up ? 'up' : 'down'}">${r.up ? '올림' : '내림'}</span>${why(r)}</li>`).join('')}</ul>`
+            : '<div class="empty">거래대금이 적거나 상장한 지 얼마 안 돼 점수를 매기지 않은 종목입니다.</div>'
+        }
+      </div>
+      <div>
+        <h3>점수대별 실제 결과 <span class="muted">2023년부터</span></h3>
+        <div class="jten">${m.tenth.map((v, i) => `<div><span class="muted">${i === 0 ? '높은 점수' : i === 9 ? '낮은 점수' : ''}</span><i><b class="${v >= 0 ? 'pos' : 'neg'}" style="width:${(Math.abs(v || 0) / most) * 50}%"></b></i><span class="${cls(v)}">${pct(v)}</span></div>`).join('')}</div>
+        <p class="muted">같은 날 시장 평균과의 차이입니다(거래 비용 빼기 전).</p>
+      </div>
+    </div>
+    ${top.length ? `<h3>점수가 높은 종목</h3><ul class="rowlist">${top.map((t, i) => `<li data-top="${i}"><div class="grow"><div class="nm">${esc(t.name)}</div><div class="sub">${esc(t.sym || t.code)} · ${esc(t.ex || '')}</div></div><div class="r">${fmtNum(t.pct)}</div></li>`).join('')}</ul>` : ''}
+    <h3>AI 성적표</h3>
+    <div class="tablewrap"><table class="lab"><thead><tr><th>따라 했다면</th><th>판정</th><th>초과 수익<br>${m.testFrom}~2022</th><th>초과 수익<br>2023~</th><th>평균 수익<br>2023~</th></tr></thead>
+      <tbody>${row('점수 상위 2% 사기', m)}${row('점수 하위 2% 피하기', m.avoid)}</tbody></table></div>
+    <ul class="labnote muted">
+      <li>차트 지표와 매매 규칙 ${fmtNum(m.rules)}개(유튜브 영상에서 뽑은 규칙 포함)로 배웠습니다. 다음 날 시가에 사서 ${days}거래일째 종가에 판 결과이고, 왕복 비용 ${fmtNum(m.cost * 100, 2)}%를 뺐습니다.</li>
+      <li>해마다 그 전 해까지의 자료로만 배운 AI가 매긴 점수로 쟀습니다.</li>
+      <li>지금 상장된 종목만 들어 있어 실제보다 좋게 나올 수 있습니다. 특히 장투 성적이 그렇습니다.</li>
+      <li>과거 성적이며 앞으로의 수익을 보장하지 않습니다. 이 점수로 자동 주문이 나가지는 않습니다.</li>
+    </ul>`;
+  $$('#judgeBox [data-top]').forEach((li) => (li.onclick = () => {
+    const t = top[Number(li.dataset.top)];
+    selectItemKeepTab({ code: t.code, name: t.name, sym: t.sym || t.code, ex: t.ex });
+  }));
+}
+
 // ── 규칙 검증: 종목이 아니라 시장 전체의 결과 ──
 const VERDICT = { pass: ['통과', 0], weak: ['효과 불확실', 1], bad: ['손해', 2], few: ['자료 부족', 3] };
-let labH = 5;
+let labH = state.mode === 'long' ? 60 : 5;
 let labData = null;
 $$('#labSeg button').forEach((b) => (b.onclick = () => {
   labH = Number(b.dataset.h);
@@ -1124,6 +1211,7 @@ setInterval(() => {
 
 // ── 시작 ──
 (async () => {
+  renderMode();
   renderAccount();
   try {
     state.user = (await api('/auth/me')).user;

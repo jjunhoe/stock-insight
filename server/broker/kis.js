@@ -42,7 +42,7 @@ async function token(c) {
   return d.access_token;
 }
 
-async function get(env, url, trId, params) {
+export async function get(env, url, trId, params) {
   const c = config(env);
   if (!c) throw new Error('키 또는 계좌번호가 .env 에 없습니다');
   const res = await fetch(`${hostOf(env)}${url}?${new URLSearchParams(params(c))}`, {

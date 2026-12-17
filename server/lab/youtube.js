@@ -294,6 +294,32 @@ async function read(limit) {
   );
   if (stop) console.log('Gemini 사용 한도에 걸려 멈춤 — 나머지는 다음에 이어서 읽습니다');
   console.log(`검증할 규칙 ${total}개 저장`);
+  return stop;
+}
+
+// 남은 영상이 없을 때까지. 무료 한도가 차면 초기화 시각(미국 태평양 자정)을 기다렸다가 이어 읽는다
+const quotaDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(new Date());
+const left = async () => (await q("SELECT COUNT(*) AS n FROM rule_videos WHERE status = 'new'"))[0].n;
+async function readAll() {
+  for (let idle = 0; idle < 3; ) {
+    const start = await left();
+    for (let before = start, now; before; before = now) {
+      const stop = await read(50);
+      now = await left();
+      if (stop || now === before) break;
+    }
+    const rest = await left();
+    if (!rest) return console.log('모든 영상을 읽었습니다');
+    idle = rest < start ? 0 : idle + 1; // 사흘 내내 하나도 못 읽으면 그만둔다
+    console.log(`${new Date().toLocaleString('ko-KR')} 남은 영상 ${rest}개 — 한도가 풀리면 이어서 읽습니다`);
+    await pool.end();
+    for (const day = quotaDay(); quotaDay() === day; ) await sleep(60_000);
+    await sleep(180_000);
+    full.clear();
+    await initDb();
+  }
+  console.log('사흘 동안 읽지 못해 멈췄습니다');
+  process.exitCode = 1;
 }
 
 async function list() {
@@ -308,7 +334,8 @@ if (cmd) {
   await initDb();
   if (cmd === 'find') await find();
   else if (cmd === 'read') await read(Math.min(50, Math.max(1, Number(n) || 5)));
+  else if (cmd === 'all') await readAll();
   else if (cmd === 'list') await list();
-  else console.log('사용법: npm run videos -- find | read 개수 | list');
+  else console.log('사용법: npm run videos -- find | read 개수 | all | list');
   await pool.end();
 }

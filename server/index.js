@@ -10,6 +10,7 @@ import * as market from './market.js';
 import * as ai from './ai.js';
 import { tradeRouter, isOwner, TradeError } from './broker/trade.js';
 import { results as labResults } from './lab/verify.js';
+import { judge, MODES } from './lab/learn.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5380);
@@ -191,6 +192,17 @@ api.get(
   wrap(async (req, res) => {
     const mk = marketOf(req.query.market);
     res.json(mk === 'coin' ? { info: null, items: [] } : await labResults(mk));
+  }),
+);
+
+// ── 단타·장투 AI 점수(미리 계산해 둔 것을 읽기만 한다) ──
+api.get(
+  '/lab/judge',
+  wrap(async (req, res) => {
+    const { mk, code } = itemOf(req.query);
+    const h = Object.hasOwn(MODES, req.query.mode) ? MODES[req.query.mode] : null;
+    if (!h) throw new HttpError(400, '단타·장투 중에서 골라 주세요');
+    res.json(mk === 'coin' ? { model: null, item: null, top: [] } : await judge(mk, h, code));
   }),
 );
 
