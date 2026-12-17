@@ -407,7 +407,7 @@ function renderJudge({ model: m, item: it, top }) {
   const row = (label, x) => `<tr><td><b>${label}</b></td><td><span class="verdict ${x.verdict}">${VERDICT[x.verdict][0]}</span></td>
     <td class="${cls(x.select.edge)}">${pct(x.select.edge)}</td><td class="${cls(x.confirm.edge)}">${pct(x.confirm.edge)}</td><td>${pct(x.confirm.avgNet)}</td></tr>`;
   box.innerHTML = `
-    ${good ? '' : `<p class="lockmsg"><b>이 ${name} AI는 아직 매수에 쓸 만큼 검증되지 않았습니다.</b> 높은 점수 종목이 앞으로 더 오른다고 보기에는 과거 성적이 부족합니다.${avoid ? ' 점수가 아주 낮은 종목이 나빴던 것은 두 기간 모두 확인됐습니다.' : ''}</p>`}
+    ${good ? '' : `<p class="lockmsg"><b>이 ${name} AI는 아직 매수에 쓸 만큼 검증되지 않았습니다.</b> 높은 점수 종목이 앞으로 더 오른다고 보기에는 과거 성적이 부족합니다.${avoid && state.market === 'kr' ? ' 점수가 아주 낮은 종목이 나빴던 것은 두 기간 모두 확인됐습니다.' : ''}</p>`}
     <div class="judge">
       <div>
         <h3>${esc(item().name)} · ${name} 점수</h3>
@@ -435,6 +435,7 @@ function renderJudge({ model: m, item: it, top }) {
       <li>차트 지표와 매매 규칙 ${fmtNum(m.rules)}개(유튜브 영상에서 뽑은 규칙 포함)로 배웠습니다. 다음 날 시가에 사서 ${days}거래일째 종가에 판 결과이고, 왕복 비용 ${fmtNum(m.cost * 100, 2)}%를 뺐습니다.</li>
       <li>해마다 그 전 해까지의 자료로만 배운 AI가 매긴 점수로 쟀습니다.</li>
       <li>지금 상장된 종목만 들어 있어 실제보다 좋게 나올 수 있습니다. 특히 장투 성적이 그렇습니다.</li>
+      ${state.market === 'us' ? '<li>미국의 하위 2% 성적은 주식을 병합한 종목에 많이 기대고 있습니다. 2026년 12월 점검에서 그런 종목을 빼자 성적이 크게 줄어, 통과로 나와도 아직 믿기 어렵습니다.</li>' : ''}
       <li>과거 성적이며 앞으로의 수익을 보장하지 않습니다. 이 점수로 자동 주문이 나가지는 않습니다.</li>
     </ul>`;
   $$('#judgeBox [data-top]').forEach((li) => (li.onclick = () => {
