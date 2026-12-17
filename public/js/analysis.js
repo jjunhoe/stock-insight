@@ -133,8 +133,8 @@ const median = (arr) => {
   const s = [...arr].sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : 0;
 };
-export function patterns(c, pv) {
-  const n = c.length;
+// n: 앞에서부터 몇 개 봉까지만 보고 판단할지(검증기가 과거 시점을 재현할 때 쓴다. 이때 pv 도 그 시점까지 확정된 것만 넘긴다)
+export function patterns(c, pv, n = c.length) {
   const out = [];
   if (n < 50) return out;
   const last = c[n - 1];

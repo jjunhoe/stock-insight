@@ -8,6 +8,8 @@ import bcrypt from 'bcryptjs';
 import { initDb, q } from './db.js';
 import * as market from './market.js';
 import * as ai from './ai.js';
+import { tradeRouter, isOwner, TradeError } from './broker/trade.js';
+import { results as labResults } from './lab/verify.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5380);
@@ -138,7 +140,7 @@ api.post(
   }),
 );
 
-api.get('/auth/me', (req, res) => res.json({ user: req.user || null }));
+api.get('/auth/me', (req, res) => res.json({ user: req.user ? { ...req.user, owner: isOwner(req) } : null }));
 
 // ── 시세 ──
 const itemOf = (src) => {
@@ -180,6 +182,15 @@ api.get(
   wrap(async (req, res) => {
     const { mk, code } = itemOf(req.query);
     res.json({ items: await market.news(mk, code) });
+  }),
+);
+
+// ── 규칙 검증 결과(미리 계산해 둔 것을 읽기만 한다) ──
+api.get(
+  '/lab/results',
+  wrap(async (req, res) => {
+    const mk = marketOf(req.query.market);
+    res.json(mk === 'coin' ? { info: null, items: [] } : await labResults(mk));
   }),
 );
 
@@ -303,6 +314,8 @@ api.post(
   }),
 );
 
+api.use('/trade', tradeRouter);
+
 api.use((req, res) => res.status(404).json({ error: '없는 주소입니다' }));
 
 app.use('/api', api);
@@ -316,6 +329,7 @@ app.use((err, req, res, next) => {
   if (err instanceof market.BadInput) return res.status(400).json({ error: err.message });
   if (err instanceof market.UpstreamError) return res.status(502).json({ error: err.message });
   if (err instanceof ai.AiUnavailable) return res.status(503).json({ error: err.message });
+  if (err instanceof TradeError) return res.status(err.status).json({ error: err.message });
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
   if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') return res.status(400).json({ error: '요청 형식이 올바르지 않습니다' });
   console.error(err);

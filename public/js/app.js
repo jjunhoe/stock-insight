@@ -38,7 +38,7 @@ for (const m of ['kr', 'us', 'coin']) {
   const s = saved.sessions?.[m] || {};
   state.sessions[m] = {
     item: s.item?.code ? s.item : DEFAULT_ITEM[m],
-    tab: ['chart', 'finance', 'ai', 'watch'].includes(s.tab) ? s.tab : 'chart',
+    tab: ['chart', 'finance', 'ai', 'lab', 'trade', 'watch'].includes(s.tab) ? s.tab : 'chart',
     tf: ['m15', 'd', 'w', 'M'].includes(s.tf) ? s.tf : 'd',
     finPeriod: 'annual',
   };
@@ -105,6 +105,7 @@ const fmtPct = (v) => (v == null ? '-' : `${sign(v)}${fmtNum(v, 2)}%`);
 
 // ── 계정 ──
 function renderAccount() {
+  $('#tradeTab').hidden = !state.user?.owner;
   const box = $('#account');
   if (state.user) {
     box.innerHTML = `<span class="muted">${esc(state.user.nickname)} 님</span><button class="btn small" id="logoutBtn">로그아웃</button>`;
@@ -215,9 +216,203 @@ function setTab(tab) {
   if (tab === 'chart') loadChart();
   if (tab === 'finance') loadFinance();
   if (tab === 'ai') loadAi();
+  if (tab === 'lab') loadLab();
+  if (tab === 'trade') loadTrade();
   if (tab === 'watch') renderWatch();
 }
 $$('.menu button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
+
+// ── 내 주문: 서버 주인에게만 보인다. 한도·잠금 검사는 전부 서버가 한다 ──
+let tradeInfo = null;
+async function loadTrade() {
+  const box = $('#tradeBox');
+  if (!state.user?.owner) return setTab('chart');
+  if (!tradeInfo) box.innerHTML = '<p class="muted">계좌를 불러오는 중…</p>';
+  try {
+    tradeInfo = await api('/trade/status');
+  } catch (e) {
+    tradeInfo = null;
+    box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    return;
+  }
+  if (ses().tab === 'trade' && !document.activeElement?.closest('#tradeForm')) renderTrade();
+}
+function renderTrade() {
+  const t = tradeInfo;
+  const it = item();
+  const kr = state.market === 'kr';
+  const now = state.quote?.code === it.code ? state.quote.price : null; // 종목을 막 바꿨을 때 앞 종목 값이 들어가지 않게
+  const ORDER = { accepted: '접수됨', rejected: '거절됨', unknown: '확인 필요', sending: '보내는 중' };
+  const stateOf = (o) => (o.rejected ? '거절됨' : o.cancelled ? '취소됨' : o.left > 0 ? (o.filled ? `일부 체결 ${o.filled}/${o.qty}` : '체결 대기') : '체결됨');
+  $('#tradeBox').innerHTML = `
+    ${t.locked ? `<p class="lockmsg"><b>실제 주문이 잠겨 있습니다.</b> ${esc(t.locked)}</p>` : ''}
+    <div class="cards">
+      <div class="card"><div class="k">주문 가능 현금</div><div class="v">${fmtPrice('kr', t.cash)}</div></div>
+      <div class="card"><div class="k">사이트 한도</div><div class="v">${fmtPrice('kr', t.max)}</div></div>
+      <div class="card"><div class="k">한도에서 남은 금액</div><div class="v">${fmtPrice('kr', t.left)}</div></div>
+    </div>
+    <div class="watchgrid">
+      <div>
+        <h3>${kr ? `${esc(it.name)} 주문` : '주문'}</h3>
+        ${
+          kr
+            ? `<form class="tradeform" id="tradeForm">
+          <label>가격(원)<input name="price" type="number" min="1" step="1" required value="${now ?? ''}"></label>
+          <label>수량(주)<input name="qty" type="number" min="1" step="1" required value="1"></label>
+          <p class="muted" id="tradeSum"></p>
+          <div class="dlgbtns"><button class="btn buy" name="side" value="buy" ${t.locked ? 'disabled' : ''}>매수</button><button class="btn sell" name="side" value="sell" ${t.locked ? 'disabled' : ''}>매도</button></div>
+        </form>
+        <p class="muted small">적은 가격 또는 그보다 유리한 가격에만 체결됩니다(지정가). 국내 정규장은 평일 9:00~15:30입니다.</p>`
+            : '<p class="muted">주문은 한국 주식만 됩니다. 위에서 한국을 누르고 종목을 고르세요.</p>'
+        }
+      </div>
+      <div>
+        <h3>보유 종목</h3>
+        ${
+          t.holdings.length
+            ? `<ul class="rowlist">${t.holdings
+                .map((h) => `<li><div class="grow"><div class="nm">${esc(h.name)}</div><div class="sub">${fmtNum(h.qty)}주 · 평균 ${fmtPrice('kr', h.avg)}</div></div><div class="r"><div>${fmtPrice('kr', h.value)}</div><div class="${cls(h.pl)}">${h.pl > 0 ? '+' : ''}${fmtPrice('kr', h.pl)}</div></div></li>`)
+                .join('')}</ul>`
+            : '<div class="empty">보유 종목이 없습니다.</div>'
+        }
+        <h3>오늘 주문</h3>
+        ${
+          t.today.length
+            ? `<ul class="rowlist">${t.today
+                .map(
+                  (o, i) => `<li><div class="grow"><div class="nm">${esc(o.name)} <span class="${o.side === 'buy' ? 'up' : 'down'}">${o.side === 'buy' ? '매수' : '매도'}</span></div><div class="sub">${fmtPrice('kr', o.price)} × ${fmtNum(o.qty)}주 · ${stateOf(o)}</div></div>
+                ${o.left > 0 && !o.cancelled && !o.rejected ? `<button class="btn small" data-cancel="${i}">주문 취소</button>` : ''}</li>`,
+                )
+                .join('')}</ul>`
+            : '<div class="empty">오늘 낸 주문이 없습니다.</div>'
+        }
+        ${t.troubled.length ? `<h3>결과를 확인할 주문</h3><ul class="rowlist">${t.troubled.map((o) => `<li><div class="grow"><div class="nm">${esc(o.code)} ${o.side === 'buy' ? '매수' : '매도'} ${fmtNum(o.qty)}주</div><div class="sub">${ORDER[o.status]} — 한국투자 앱에서 접수됐는지 확인한 뒤 정리하세요</div></div><button class="btn small" data-settle="${o.id}">확인함</button></li>`).join('')}</ul>` : ''}
+      </div>
+    </div>`;
+  const form = $('#tradeForm');
+  if (form) {
+    const sum = () => {
+      const v = Number(form.price.value) * Number(form.qty.value);
+      $('#tradeSum').textContent = v > 0 ? `주문 금액 ${fmtPrice('kr', v)} (수수료·세금 별도)${v > t.left ? ' — 매수 한도를 넘습니다' : ''}` : '';
+    };
+    form.oninput = sum;
+    sum();
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const side = e.submitter?.value === 'sell' ? 'sell' : 'buy';
+      const price = Number(form.price.value);
+      const qty = Number(form.qty.value);
+      const word = side === 'buy' ? '매수' : '매도';
+      confirmOrder({
+        title: `실제 돈으로 ${word}합니다`,
+        text: `${it.name} (${it.code})\n${fmtPrice('kr', price)} × ${fmtNum(qty)}주 = ${fmtPrice('kr', price * qty)}`,
+        yes: `${word} 주문`,
+        path: '/trade/order',
+        body: { nonce: crypto.randomUUID(), side, code: it.code, price, qty },
+        done: `${word} 주문을 접수했습니다`,
+      });
+    };
+  }
+  $$('#tradeBox [data-cancel]').forEach((b) => (b.onclick = () => {
+    const o = t.today[Number(b.dataset.cancel)];
+    confirmOrder({ title: '주문을 취소합니다', text: `${o.name} ${fmtPrice('kr', o.price)}, 남은 ${fmtNum(o.left)}주`, yes: '주문 취소하기', path: '/trade/cancel', body: { no: o.no }, done: '취소를 접수했습니다' });
+  }));
+  $$('#tradeBox [data-settle]').forEach((b) => (b.onclick = async () => {
+    try {
+      await api('/trade/settle', { method: 'POST', body: { id: Number(b.dataset.settle) } });
+      loadTrade();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }));
+}
+function confirmOrder({ title, text, yes, path, body, done }) {
+  const dlg = $('#orderDlg');
+  const form = $('#orderForm');
+  $('#orderTitle').textContent = title;
+  $('#orderText').textContent = text;
+  $('#orderYes').textContent = yes;
+  $('#orderErr').hidden = true;
+  form.reset();
+  $('#orderNo').onclick = () => dlg.close();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    $('#orderYes').disabled = true;
+    try {
+      await api(path, { method: 'POST', body: { ...body, pin: form.pin.value } });
+      dlg.close();
+      document.activeElement?.blur();
+      toast(done);
+      loadTrade();
+    } catch (err) {
+      form.pin.value = '';
+      $('#orderErr').textContent = err.message;
+      $('#orderErr').hidden = false;
+      loadTrade();
+    } finally {
+      $('#orderYes').disabled = false;
+    }
+  };
+  dlg.showModal();
+}
+
+// ── 규칙 검증: 종목이 아니라 시장 전체의 결과 ──
+const VERDICT = { pass: ['통과', 0], weak: ['효과 불확실', 1], bad: ['손해', 2], few: ['자료 부족', 3] };
+let labH = 5;
+let labData = null;
+$$('#labSeg button').forEach((b) => (b.onclick = () => {
+  labH = Number(b.dataset.h);
+  if (labData) renderLab(labData);
+}));
+async function loadLab() {
+  const mk = state.market;
+  const box = $('#labBox');
+  labData = null;
+  box.innerHTML = '<p class="muted">불러오는 중…</p>';
+  try {
+    const data = await api(`/lab/results?market=${mk}`);
+    if (state.market !== mk) return;
+    labData = data;
+    renderLab(data);
+  } catch (e) {
+    if (state.market === mk) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+  }
+}
+function renderLab({ info, items }) {
+  $$('#labSeg button').forEach((b) => b.classList.toggle('on', Number(b.dataset.h) === labH));
+  const box = $('#labBox');
+  const rows = items.filter((x) => x.horizon === labH);
+  if (!rows.length) {
+    box.innerHTML = `<p class="muted">${state.market === 'coin' ? '코인은 아직 검증 대상이 아닙니다. 한국·미국 주식에서 볼 수 있습니다.' : '아직 검증한 결과가 없습니다.'}</p>`;
+    return;
+  }
+  const pct = (v) => (v == null ? '-' : fmtPct(v * 100));
+  // 하락 신호는 '피해서 얻은 몫'이라 부호 뜻이 같다: 플러스면 신호가 맞은 것
+  const edge = (p) => `<td class="${cls(p?.edge)}">${pct(p?.edge)}</td>`;
+  rows.sort((a, b) => VERDICT[a.verdict][1] - VERDICT[b.verdict][1] || (b.confirm?.edge ?? -9) - (a.confirm?.edge ?? -9));
+  box.innerHTML = `
+    <p class="muted">종목 ${fmtNum(info.symbols)}개, ${esc(info.fromD)} ~ ${esc(info.toD)} 일봉 ${fmtNum(info.bars)}개로 쟀습니다.
+      신호 다음 날 시가에 사서 ${labH}거래일째 종가에 판 결과입니다.</p>
+    <div class="tablewrap"><table class="lab">
+      <thead><tr><th>규칙</th><th>판정</th><th>초과 수익<br>~2022</th><th>초과 수익<br>2023~</th><th>맞은 비율<br>2023~</th><th>신호 뒤 평균<br>2023~</th><th>나쁜 5%<br>2023~</th><th>신호 수</th></tr></thead>
+      <tbody>${rows
+        .map(
+          (x) => `<tr>
+        <td><b>${esc(x.name)}</b> <span class="${x.dir === 'up' ? 'up' : 'down'}">${x.dir === 'up' ? '상승 신호' : '하락 신호'}</span><small>${esc(x.descr)}${/^https:\/\/www\.youtube\.com\/watch\?v=[\w-]+$/.test(x.sourceUrl || '') ? ` · <a href="${esc(x.sourceUrl)}" target="_blank" rel="noopener">출처 영상${x.videos > 1 ? ` 외 ${x.videos - 1}개` : ''}</a>` : ''}</small></td>
+        <td><span class="verdict ${x.verdict}">${VERDICT[x.verdict][0]}</span></td>
+        ${edge(x.select)}${edge(x.confirm)}
+        <td>${x.confirm?.winRate == null ? '-' : `${fmtNum(x.confirm.winRate * 100, 1)}%`}</td>
+        <td>${pct(x.confirm?.avgNet)}</td><td>${pct(x.confirm?.p5Net)}</td>
+        <td>${fmtNum((x.select?.n || 0) + (x.confirm?.n || 0))}</td></tr>`,
+        )
+        .join('')}</tbody></table></div>
+    <ul class="labnote muted">
+      <li><b>초과 수익</b>: 같은 날 다른 종목을 아무거나 샀을 때보다 얼마나 나았는지입니다. 왕복 거래 비용 ${fmtNum(info.cost * 100, 2)}%를 뺐습니다. 하락 신호는 피해서 얻은 몫입니다.</li>
+      <li><b>통과</b>: 2022년까지와 2023년부터, 두 기간 모두 우연으로 보기 어려울 만큼 나은 규칙입니다. <b>손해</b>: 두 기간 모두 비용을 빼면 아무거나 산 것보다 못했습니다.</li>
+      <li>지금 상장된 종목만 들어 있어, 사라진 종목의 손실이 빠진 만큼 실제보다 좋게 나올 수 있습니다.</li>
+      <li>과거 성적이며 앞으로의 수익을 보장하지 않습니다.</li>
+    </ul>`;
+}
 
 // ── 왼쪽 상위 목록 ──
 async function loadRank() {

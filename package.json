@@ -5,7 +5,13 @@
   "type": "module",
   "scripts": {
     "start": "node server/index.js",
-    "dev": "node --watch server/index.js"
+    "dev": "node --watch server/index.js",
+    "prices": "node server/lab/prices.js",
+    "verify": "node server/lab/verify.js",
+    "lab": "node server/lab/show.js",
+    "test": "node --test server/lab/ server/broker/",
+    "broker": "node server/broker/check.js",
+    "videos": "node server/lab/youtube.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.21.0",

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>스톡인사이트 — 한국·미국 주식, 코인 분석</title>
-  <link rel="stylesheet" href="/app.css?v=4">
+  <link rel="stylesheet" href="/app.css?v=6">
 </head>
 <body data-market="kr">
   <header class="top">
@@ -25,6 +25,8 @@
     <button type="button" data-tab="chart">차트·기술 지표</button>
     <button type="button" data-tab="finance">재무·가치 분석</button>
     <button type="button" data-tab="ai">AI 요약·해설</button>
+    <button type="button" data-tab="lab">규칙 검증</button>
+    <button type="button" data-tab="trade" id="tradeTab" hidden>내 주문</button>
     <button type="button" data-tab="watch">관심 종목·알림</button>
   </nav>
 
@@ -110,6 +112,22 @@
         <ul class="news" id="newsList"></ul>
       </section>
 
+      <section class="panel" data-panel="lab" hidden>
+        <div class="finhead">
+          <h3>이 신호, 과거에 맞았나</h3>
+          <div class="seg" id="labSeg">
+            <button type="button" data-h="5">5일 뒤</button>
+            <button type="button" data-h="20">20일 뒤</button>
+            <button type="button" data-h="60">60일 뒤</button>
+          </div>
+        </div>
+        <div id="labBox"></div>
+      </section>
+
+      <section class="panel" data-panel="trade" hidden>
+        <div id="tradeBox"></div>
+      </section>
+
       <section class="panel" data-panel="watch" hidden>
         <div id="watchBox"></div>
       </section>
@@ -136,9 +154,22 @@
     </form>
   </dialog>
 
+  <dialog id="orderDlg">
+    <h3 id="orderTitle"></h3>
+    <div id="orderText"></div>
+    <form id="orderForm">
+      <label>주문 비밀번호<input name="pin" type="password" inputmode="numeric" required autocomplete="off"></label>
+      <p class="err" id="orderErr" hidden></p>
+      <div class="dlgbtns">
+        <button type="button" class="btn" id="orderNo">취소</button>
+        <button type="submit" class="btn primary" id="orderYes"></button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toasts" id="toasts"></div>
 
   <script src="/vendor/lightweight-charts.js"></script>
-  <script type="module" src="/js/app.js?v=3"></script>
+  <script type="module" src="/js/app.js?v=6"></script>
 </body>
 </html>

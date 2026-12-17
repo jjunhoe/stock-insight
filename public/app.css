@@ -250,3 +250,27 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
   .symhead .price { font-size: 24px; }
   .aihead { flex-direction: column; }
 }
+
+/* 규칙 검증 */
+table.lab th { white-space: normal; word-break: keep-all; line-height: 1.35; vertical-align: bottom; }
+table.lab td:first-child { white-space: normal; min-width: 220px; }
+table.lab small { display: block; color: var(--muted); margin-top: 2px; }
+.verdict { display: inline-block; padding: 2px 9px; border-radius: 99px; font-size: 12px; font-weight: 700; background: var(--panel2); color: var(--muted); }
+.verdict.pass { background: rgba(53, 194, 139, .16); color: #35c28b; }
+.verdict.bad { background: rgba(245, 179, 1, .14); color: #f5b301; }
+.labnote { margin: 14px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+
+/* 내 주문 */
+.lockmsg { padding: 12px 14px; border: 1px solid rgba(245, 179, 1, .4); border-radius: 10px; background: rgba(245, 179, 1, .08); }
+.tradeform { display: grid; gap: 10px; max-width: 320px; }
+.tradeform label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }
+.tradeform input { padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.dlgbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.btn.buy { background: var(--up); border-color: var(--up); color: #fff; }
+.btn.sell { background: var(--down); border-color: var(--down); color: #fff; }
+.muted.small { font-size: 12px; }
+#orderDlg h3 { margin: 0 0 10px; }
+#orderText { white-space: pre-line; margin-bottom: 16px; line-height: 1.6; }
+#orderForm { display: grid; gap: 14px; }
+#orderForm label { display: grid; gap: 6px; color: var(--muted); font-size: 13px; }
+#orderForm .err { margin: 0; }
