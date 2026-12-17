@@ -33,3 +33,12 @@ test('짧은 종목과 자료 없는 종목', async () => {
   assert.equal(out.at(-1).from, 10000030);
   assert.equal(await findFactors(m.bars, async () => []), null);
 });
+test('거래량 0인 날과 공식 자료가 빠진 구간이 있어도 배수가 빈 값이 되지 않는다', async () => {
+  const m = make(300, (i) => (i < 200 ? 20 : 1));
+  for (let i = 0; i < 12; i++) m.bars[i].v = 0;
+  const page = async (from, to) => (await m.page(from, to)).map(([d, a]) => [d, d < 10000012 ? 500 : a]).filter(([d]) => d < 10000080 || d > 10000096);
+  const out = await findFactors(m.bars, page);
+  assert.ok(out.every((x) => Number.isFinite(x.f)));
+  assert.ok(Math.abs(out[0].f / 20 - 1) < 0.1);
+  assert.equal(out.at(-1).f, 1);
+});

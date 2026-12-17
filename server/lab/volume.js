@@ -55,7 +55,7 @@ export async function findFactors(bars, fetchPage) {
   const load = async (lo, hi) => {
     for (const [day, amt] of await fetchPage(bars[lo].day, bars[hi].day)) {
       const i = at.get(day);
-      if (i != null && amt > 0) ratio[i] = amt / (bars[i].c * bars[i].v);
+      if (i != null && amt > 0 && bars[i].c > 0 && bars[i].v > 0) ratio[i] = amt / (bars[i].c * bars[i].v);
     }
     const got = ratio.slice(lo, hi + 1).filter((x) => x != null);
     return got.length >= Math.min(5, hi - lo + 1);
@@ -99,10 +99,11 @@ export async function findFactors(bars, fetchPage) {
   };
   const end = Math.min(n, PAGE) - 1;
   if (!(await load(0, end))) return null; // 공식 자료가 없는 종목
-  const first = level(0, Math.min(end, 8));
+  const got = ratio.slice(0, end + 1).filter((x) => x != null); // 빠진 날이 있어도 자료가 있는 날끼리 본다
+  const first = median(got.slice(0, 9));
   const snap = (f) => (alike(f, 1) ? 1 : f);
   if (end < n - 1) {
-    const tail = level(end - 8, end);
+    const tail = median(got.slice(-9));
     await solve(0, end, first, tail);
     await solve(end, n - 1, tail, 1);
   } else await solve(0, end, first, 1);
