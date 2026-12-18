@@ -226,6 +226,7 @@ $$('.menu button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 
 // ── 내 주문: 서버 주인에게만 보인다. 한도·잠금 검사는 전부 서버가 한다 ──
 let tradeInfo = null;
+let pickInfo = null; // { mode, model, items }
 async function loadTrade() {
   const box = $('#tradeBox');
   if (!state.user?.owner) return setTab('chart');
@@ -237,7 +238,45 @@ async function loadTrade() {
     box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     return;
   }
+  if (state.market === 'kr' && pickInfo?.mode !== state.mode) {
+    try {
+      pickInfo = { mode: state.mode, ...(await api(`/trade/picks?mode=${state.mode}`)) };
+    } catch {
+      pickInfo = null;
+    }
+  }
   if (ses().tab === 'trade' && !document.activeElement?.closest('#tradeForm')) renderTrade();
+}
+// 지금 살 수 있는 돈 안에 드는 추천 종목(점수 높은 순)
+const PICK_SHOW = 5;
+function pickList() {
+  const t = tradeInfo;
+  if (!t || pickInfo?.mode !== state.mode) return [];
+  const budget = Math.min(t.left, t.cash);
+  const have = new Set(t.holdings.map((h) => h.code));
+  return pickInfo.items.filter((p) => p.close <= budget && !have.has(p.code)).slice(0, PICK_SHOW);
+}
+// 추천 종목 1주를 현재가로 사는 확인 창을 연다. 실제 주문은 비밀번호를 넣어야 나간다
+async function buyPick(list) {
+  const budget = Math.min(tradeInfo.left, tradeInfo.cash);
+  for (const p of list) {
+    let price;
+    try {
+      ({ price } = await api(`/trade/now?code=${p.code}`));
+    } catch (e) {
+      return toast(e.message, true);
+    }
+    if (!(price > 0) || price > budget) continue; // 어제 종가로는 됐지만 지금 값으로는 돈이 모자람: 다음 종목
+    return confirmOrder({
+      title: `${MODE[state.mode].name} AI 추천 종목을 실제 돈으로 매수합니다`,
+      text: `${p.name} (${p.code}) · ${MODE[state.mode].name} 점수 ${Math.round(p.pct)}\n현재가 ${fmtPrice('kr', price)} × 1주 = ${fmtPrice('kr', price)}`,
+      yes: '매수 주문',
+      path: '/trade/order',
+      body: { nonce: crypto.randomUUID(), side: 'buy', code: p.code, price, qty: 1 },
+      done: `${p.name} 매수 주문을 접수했습니다`,
+    });
+  }
+  toast('지금 가격으로 살 수 있는 추천 종목이 없습니다', true);
 }
 function renderTrade() {
   const t = tradeInfo;
@@ -267,6 +306,7 @@ function renderTrade() {
         <p class="muted small">적은 가격 또는 그보다 유리한 가격에만 체결됩니다(지정가). 국내 정규장은 평일 9:00~15:30입니다.</p>`
             : '<p class="muted">주문은 한국 주식만 됩니다. 위에서 한국을 누르고 종목을 고르세요.</p>'
         }
+        ${kr ? pickHtml(t) : ''}
       </div>
       <div>
         <h3>보유 종목</h3>
@@ -315,6 +355,8 @@ function renderTrade() {
       });
     };
   }
+  if ($('#autoBuy')) $('#autoBuy').onclick = () => buyPick(pickList());
+  $$('#tradeBox [data-pick]').forEach((b) => (b.onclick = () => buyPick([pickList()[Number(b.dataset.pick)]])));
   $$('#tradeBox [data-cancel]').forEach((b) => (b.onclick = () => {
     const o = t.today[Number(b.dataset.cancel)];
     confirmOrder({ title: '주문을 취소합니다', text: `${o.name} ${fmtPrice('kr', o.price)}, 남은 ${fmtNum(o.left)}주`, yes: '주문 취소하기', path: '/trade/cancel', body: { no: o.no }, done: '취소를 접수했습니다' });
@@ -327,6 +369,24 @@ function renderTrade() {
       toast(e.message, true);
     }
   }));
+}
+function pickHtml(t) {
+  const name = MODE[state.mode].name;
+  const m = pickInfo?.mode === state.mode ? pickInfo.model : null;
+  if (!m) return `<h3>${name} AI 추천</h3><div class="empty">아직 학습한 ${name} AI가 없습니다.</div>`;
+  const list = pickList();
+  const why = (p) => p.reasons.filter((x) => x.up).slice(0, 2).map((x) => esc(x.name)).join(', ');
+  return `<h3>${name} AI 추천 <small class="muted">${m.scoreD} 종가 기준 · ${m.horizon}거래일 보유 기준</small></h3>
+    ${m.verdict === 'pass' ? '' : `<p class="lockmsg small"><b>이 ${name} AI는 매수 검증을 통과하지 못했습니다.</b> 점수가 높다고 더 오른다는 근거가 부족합니다. 시험용으로만 쓰세요.</p>`}
+    ${
+      list.length
+        ? `<button type="button" class="btn buy autobuy" id="autoBuy" ${t.locked ? 'disabled' : ''}>${name} 자동 매수 — 1순위 1주</button>
+      <ul class="rowlist">${list
+        .map((p, i) => `<li><div class="grow"><div class="nm">${esc(p.name)} <small class="muted">${p.code}</small></div><div class="sub">점수 ${Math.round(p.pct)}${why(p) ? ` · ${why(p)}` : ''}</div></div><div class="r">${fmtPrice('kr', p.close)}</div><button type="button" class="btn small" data-pick="${i}" ${t.locked ? 'disabled' : ''}>매수</button></li>`)
+        .join('')}</ul>
+      <p class="muted small">살 수 있는 금액(${fmtPrice('kr', Math.min(t.left, t.cash))}) 안에서 점수가 높은 순서이고, 이미 가진 종목은 뺐습니다. 누르면 현재가 1주 주문 확인 창이 뜨고, 비밀번호를 넣어야 주문이 나갑니다. 파는 것은 직접 하셔야 합니다.</p>`
+        : '<div class="empty">살 수 있는 금액 안에 드는 추천 종목이 없습니다.</div>'
+    }`;
 }
 function confirmOrder({ title, text, yes, path, body, done }) {
   const dlg = $('#orderDlg');

@@ -156,3 +156,25 @@ test('비밀번호를 5번 틀리면 맞는 번호도 잠긴다', async () => {
   await blocked(buy(), 429);
   await blocked(buy({ pin: '246802' }), 429);
 });
+test('AI 추천은 모드별로 점수 높은 순서이고, 주인만 본다', async () => {
+  await db.q("DELETE FROM ai_scores WHERE market = 'kr'");
+  await db.q("DELETE FROM ai_models WHERE market = 'kr'");
+  await db.q("DELETE FROM price_bars WHERE market = 'kr' AND code IN ('900001', '900002')");
+  await db.q("REPLACE INTO price_symbols (market, code, name, listed, last_d) VALUES ('kr', '900001', '시험하나', 1, '2026-12-16'), ('kr', '900002', '시험둘', 1, '2026-12-16')");
+  await db.q("INSERT INTO price_bars (market, code, d, o, h, l, c, v) VALUES ('kr', '900001', '2026-12-16', 1, 1, 1, 3000, 1), ('kr', '900002', '2026-12-16', 1, 1, 1, 7000, 1)");
+  await db.q("INSERT INTO ai_models (market, horizon, score_d, metrics, trained_at) VALUES ('kr', 5, '2026-12-16', ?, NOW())", [JSON.stringify({ verdict: 'weak', confirm: { edge: 0.001 } })]);
+  await db.q("INSERT INTO ai_scores (market, horizon, code, pct, reasons) VALUES ('kr', 5, '900001', 40, '[]'), ('kr', 5, '900002', 90, '[]'), ('kr', 60, '900001', 99, '[]')");
+  const get = async (path) => {
+    const res = await fetch(`${base}/trade${path}`);
+    return { status: res.status, ...(await res.json()) };
+  };
+  const short = await get('/picks?mode=short');
+  assert.deepEqual(short.items.map((x) => [x.code, x.close]), [['900002', 7000], ['900001', 3000]]);
+  assert.equal(short.model.verdict, 'weak');
+  assert.deepEqual(await get('/picks?mode=long'), { status: 200, model: null, items: [] }); // 장투 AI 는 아직 없음
+  assert.equal((await get('/picks?mode=x')).status, 400);
+  assert.equal((await get('/now?code=900001')).price, 1000);
+  user = { email: 'other@example.test' };
+  assert.equal((await get('/picks?mode=short')).status, 404);
+  assert.equal(mock.state.sent.length, 0); // 추천을 보는 것만으로는 주문이 나가지 않는다
+});

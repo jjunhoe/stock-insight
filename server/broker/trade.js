@@ -159,6 +159,36 @@ tradeRouter.use((req, res, next) => {
   next();
 });
 
+// AI 점수가 높은 한국 종목. 추천일 뿐이고, 사는 것은 사람이 비밀번호를 넣어 /order 로 보낼 때만이다
+const HORIZON = { short: 5, long: 60 };
+export async function picks(mode) {
+  const h = HORIZON[mode];
+  if (!h) throw new TradeError(400, '단타·장투 중에서 골라 주세요');
+  const [m] = await q("SELECT DATE_FORMAT(score_d, '%Y-%m-%d') AS scoreD, metrics FROM ai_models WHERE market = 'kr' AND horizon = ?", [h]);
+  if (!m) return { model: null, items: [] };
+  const items = await q(
+    `SELECT s.code, p.name, s.pct, s.reasons, b.c AS close FROM ai_scores s
+       JOIN price_symbols p ON p.market = s.market AND p.code = s.code AND p.listed = 1
+       JOIN price_bars b ON b.market = s.market AND b.code = s.code AND b.d = p.last_d
+      WHERE s.market = 'kr' AND s.horizon = ? ORDER BY s.pct DESC, s.code LIMIT 150`,
+    [h],
+  );
+  const x = typeof m.metrics === 'string' ? JSON.parse(m.metrics) : m.metrics;
+  return {
+    model: { scoreD: m.scoreD, horizon: h, verdict: x.verdict, edge: x.confirm?.edge ?? null },
+    items: items.map((r) => ({ ...r, reasons: typeof r.reasons === 'string' ? JSON.parse(r.reasons) : r.reasons })),
+  };
+}
+tradeRouter.get('/picks', wrap(async (req, res) => res.json(await picks(String(req.query.mode)))));
+tradeRouter.get(
+  '/now',
+  wrap(async (req, res) => {
+    const code = String(req.query.code || '');
+    if (!/^[0-9A-Z]{6}$/.test(code)) throw new TradeError(400, '한국 주식만 주문할 수 있습니다');
+    res.json({ price: await broker(() => kis.price(ENV, code)) });
+  }),
+);
+
 tradeRouter.get(
   '/status',
   wrap(async (req, res) => {

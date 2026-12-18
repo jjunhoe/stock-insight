@@ -293,3 +293,6 @@ table.lab small { display: block; color: var(--muted); margin-top: 2px; }
 .jten .neg { right: 50%; background: var(--down); }
 #judgeBox [data-top] { cursor: pointer; }
 @media (max-width: 760px) { .judge { grid-template-columns: 1fr; } }
+
+.autobuy { width: 100%; max-width: 320px; margin: 4px 0 10px; }
+.lockmsg.small { font-size: 13px; padding: 9px 12px; }
