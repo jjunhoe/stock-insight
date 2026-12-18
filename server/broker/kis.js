@@ -42,9 +42,29 @@ async function token(c) {
   return d.access_token;
 }
 
+// 이 계정은 1초에 3건쯤만 받는다. 화면·검사·자동 매매가 한꺼번에 불러도 줄을 세워 간격을 둔다
+const GAP = MOCK ? 0 : 400;
+let nextAt = 0;
+async function slot() {
+  const wait = Math.max(0, nextAt - Date.now());
+  nextAt = Math.max(nextAt, Date.now()) + GAP;
+  if (wait) await new Promise((r) => setTimeout(r, wait));
+}
+// 조회는 한도 초과(EGW00201)면 잠깐 쉬고 다시 묻는다. 주문(post)은 두 번 나갈 수 있어 다시 보내지 않는다
 export async function get(env, url, trId, params) {
+  for (let tryNo = 1; ; tryNo++) {
+    try {
+      return await getOnce(env, url, trId, params);
+    } catch (e) {
+      if (tryNo >= 4 || !/EGW00201/.test(e.message)) throw e;
+      nextAt = Math.max(nextAt, Date.now() + 1000);
+    }
+  }
+}
+async function getOnce(env, url, trId, params) {
   const c = config(env);
   if (!c) throw new Error('키 또는 계좌번호가 .env 에 없습니다');
+  await slot();
   const res = await fetch(`${hostOf(env)}${url}?${new URLSearchParams(params(c))}`, {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
@@ -109,6 +129,7 @@ async function post(env, url, trId, body) {
   const c = config(env);
   if (!c) throw new Error('키 또는 계좌번호가 .env 에 없습니다');
   const auth = await token(c);
+  await slot();
   let res;
   let d;
   try {
