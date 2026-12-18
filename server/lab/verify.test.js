@@ -87,3 +87,48 @@ test('잘못된 규칙은 받지 않는다', () => {
   for (const bad of [null, {}, { all: [] }, { signal: 'x' }, { pattern: 'box', status: 'x' }, { all: [{ a: 'constructor', op: '>', b: 1 }] }, { all: [{ a: 'close', op: '==', b: 1 }] }, { all: [{ a: 'close', op: '>', b: 'nope' }] }, { all: [{ a: 'close', op: '>', b: 1, ago: -1 }] }])
     assert.throws(() => checkSpec(bad));
 });
+
+// ── 모양 패턴 ──
+const { pivots, patterns } = await import('../../public/js/analysis.js');
+// 꺾이는 점(봉 번호, 가격)을 이어 봉을 만든다. 하루 값 폭은 ±0.5%
+const draw = (points) => {
+  const c = [];
+  for (let k = 1; k < points.length; k++) {
+    const [i0, p0] = points[k - 1];
+    const [i1, p1] = points[k];
+    for (let i = i0 + (k > 1 ? 1 : 0); i <= i1; i++) {
+      const p = p0 + ((p1 - p0) * (i - i0)) / (i1 - i0);
+      c.push({ day: 20200101 + i, time: i, open: p, close: p, high: p * 1.005, low: p * 0.995, volume: 1e6 });
+    }
+  }
+  return c;
+};
+const found = (c) => Object.fromEntries(patterns(c, pivots(c)).map((p) => [p.key, p.status]));
+const breaks = (c, key, status) => findSignals(c, [{ pattern: key, status }])[0];
+test('헤드앤숄더와 역헤드앤숄더: 목선을 넘는 날 신호가 한 번 뜬다', () => {
+  const top = draw([[0, 100], [60, 100], [70, 120], [80, 108], [92, 135], [104, 108], [114, 121], [124, 110], [130, 100]]);
+  assert.equal(found(top.slice(0, 124)).headShoulders, '형성 중');
+  assert.equal(found(top).headShoulders, '목선 이탈');
+  assert.equal(breaks(top, 'headShoulders', '목선 이탈').length, 1);
+  const bottom = draw([[0, 100], [60, 100], [70, 82], [80, 92], [92, 70], [104, 92], [114, 81], [124, 91], [130, 100]]);
+  assert.equal(found(bottom).invHeadShoulders, '목선 돌파');
+  assert.equal(breaks(bottom, 'invHeadShoulders', '목선 돌파').length, 1);
+  // 어깨가 머리보다 높으면 아니다
+  assert.equal(found(draw([[0, 100], [60, 100], [70, 135], [80, 108], [92, 120], [104, 108], [114, 121], [124, 110], [130, 100]])).headShoulders, undefined);
+});
+test('깃발: 급등 뒤 얕게 쉬다가 넘으면 돌파, 깊게 빠지면 아니다', () => {
+  const flag = draw([[0, 100], [70, 100], [80, 125], [92, 119], [95, 128]]);
+  assert.equal(found(flag.slice(0, 92)).flag, '쉬어 가는 중');
+  assert.equal(found(flag).flag, '상단 돌파');
+  assert.equal(breaks(flag, 'flag', '상단 돌파').length, 1);
+  assert.equal(found(draw([[0, 100], [70, 100], [80, 125], [92, 105], [95, 108]])).flag, undefined); // 깃대의 절반 넘게 내줌
+  assert.equal(found(draw([[0, 100], [70, 100], [80, 108], [92, 106], [95, 110]])).flag, undefined); // 깃대가 15% 미만
+});
+test('컵앤핸들: 둥근 바닥 뒤 손잡이를 넘으면 돌파', () => {
+  const cup = draw([[0, 90], [60, 90], [70, 120], [100, 92], [130, 119], [140, 113], [143, 114], [144, 124]]);
+  assert.equal(found(cup.slice(0, 141)).cupHandle, '손잡이 형성 중');
+  assert.equal(found(cup).cupHandle, '손잡이 돌파');
+  assert.equal(breaks(cup, 'cupHandle', '손잡이 돌파').length, 1);
+  assert.equal(found(draw([[0, 90], [60, 90], [70, 120], [100, 60], [130, 119], [140, 113], [143, 114], [144, 124]])).cupHandle, undefined); // 너무 깊은 컵
+  assert.equal(found(draw([[0, 90], [60, 90], [70, 120], [100, 92], [130, 104], [140, 100], [144, 106]])).cupHandle, undefined); // 왼쪽 높이까지 못 돌아옴
+});

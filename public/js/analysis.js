@@ -128,7 +128,7 @@ export function trendlines(c, pv) {
   return [fitLine(pv.lows, c, 'support'), fitLine(pv.highs, c, 'resistance')].filter(Boolean);
 }
 
-// ── 패턴: 쌍바닥·쌍봉·삼각수렴·박스권 ──
+// ── 패턴: 쌍바닥·쌍봉·삼각수렴·박스권·헤드앤숄더·깃발·컵앤핸들 ──
 const median = (arr) => {
   const s = [...arr].sort((a, b) => a - b);
   return s.length ? s[Math.floor(s.length / 2)] : 0;
@@ -226,6 +226,109 @@ export function patterns(c, pv, n = c.length) {
           [{ time: win[0].time, value: lo }, { time: last.time, value: lo }],
         ],
         marks: [],
+      });
+    }
+  }
+  // 헤드앤숄더: 가운데가 가장 높은 고점 셋. 역헤드앤숄더는 가운데가 가장 낮은 저점 셋
+  const three = (list) => {
+    const p = list.filter((x) => x.i >= n - 150).slice(-3);
+    return p.length === 3 && p[2].i >= n - 60 && p[1].i - p[0].i >= 5 && p[2].i - p[1].i >= 5 ? p : null;
+  };
+  const hs = three(pv.highs);
+  if (hs) {
+    const [a, b, d] = hs;
+    if (b.price >= a.price * 1.03 && b.price >= d.price * 1.03 && Math.abs(a.price - d.price) / a.price <= 0.06) {
+      let neck = Infinity;
+      for (let i = a.i; i <= d.i; i++) neck = Math.min(neck, c[i].low);
+      if (neck <= Math.min(a.price, d.price) * 0.96 && last.close <= b.price) {
+        out.push({
+          key: 'headShoulders',
+          name: '헤드앤숄더',
+          dir: 'down',
+          status: last.close < neck ? '목선 이탈' : '형성 중',
+          desc: '가운데 고점({b})이 양쪽 고점({a}, {d})보다 높습니다. 그 사이 저점(목선)은 {neck}입니다.',
+          values: { neck, a: a.price, b: b.price, d: d.price },
+          lines: [[pt(a), pt(b)], [pt(b), pt(d)], [{ time: a.time, value: neck }, { time: last.time, value: neck }]],
+          marks: [{ time: a.time, text: '어깨', pos: 'above' }, { time: b.time, text: '머리', pos: 'above' }, { time: d.time, text: '어깨', pos: 'above' }],
+        });
+      }
+    }
+  }
+  const ihs = three(pv.lows);
+  if (ihs) {
+    const [a, b, d] = ihs;
+    if (b.price <= a.price * 0.97 && b.price <= d.price * 0.97 && Math.abs(a.price - d.price) / a.price <= 0.06) {
+      let neck = -Infinity;
+      for (let i = a.i; i <= d.i; i++) neck = Math.max(neck, c[i].high);
+      if (neck >= Math.max(a.price, d.price) * 1.04 && last.close >= b.price) {
+        out.push({
+          key: 'invHeadShoulders',
+          name: '역헤드앤숄더',
+          dir: 'up',
+          status: last.close > neck ? '목선 돌파' : '형성 중',
+          desc: '가운데 저점({b})이 양쪽 저점({a}, {d})보다 낮습니다. 그 사이 고점(목선)은 {neck}입니다.',
+          values: { neck, a: a.price, b: b.price, d: d.price },
+          lines: [[pt(a), pt(b)], [pt(b), pt(d)], [{ time: a.time, value: neck }, { time: last.time, value: neck }]],
+          marks: [{ time: a.time, text: '어깨', pos: 'below' }, { time: b.time, text: '머리', pos: 'below' }, { time: d.time, text: '어깨', pos: 'below' }],
+        });
+      }
+    }
+  }
+  // 깃발: 15봉 안에 15% 넘게 오른 뒤(깃대), 3~20봉 동안 깃대의 절반 넘게 내주지 않고 쉬어 감
+  if (n > 45) {
+    let p = n - 22;
+    for (let i = n - 22; i <= n - 5; i++) if (c[i].high >= c[p].high) p = i;
+    let base = Infinity;
+    for (let i = Math.max(0, p - 15); i < p; i++) base = Math.min(base, c[i].low);
+    const top = c[p].high;
+    let floor = Infinity;
+    let over = false;
+    for (let i = p + 1; i < n - 1; i++) {
+      floor = Math.min(floor, c[i].low);
+      if (c[i].close > top) over = true;
+    }
+    if (top / base - 1 >= 0.15 && !over && floor >= top - (top - base) * 0.5 && last.low >= top - (top - base) * 0.5) {
+      out.push({
+        key: 'flag',
+        name: '깃발',
+        dir: 'up',
+        status: last.close > top ? '상단 돌파' : '쉬어 가는 중',
+        desc: `짧은 기간에 ${((top / base - 1) * 100).toFixed(0)}% 오른 뒤({base} → {top}) 크게 내주지 않고 쉬어 가고 있습니다.`,
+        values: { base, top },
+        lines: [[{ time: c[p].time, value: top }, { time: last.time, value: top }]],
+        marks: [{ time: c[p].time, text: '깃대 끝', pos: 'above' }],
+      });
+    }
+  }
+  // 컵앤핸들: 둥글게 12~40% 내려갔다가 왼쪽 높이 근처까지 돌아온 뒤(컵), 얕게 쉬어 감(손잡이)
+  if (n > 135) {
+    let L = n - 130;
+    for (let i = n - 130; i <= n - 40; i++) if (c[i].high > c[L].high) L = i;
+    let R = L + 30;
+    for (let i = L + 30; i <= n - 4; i++) if (c[i].high >= c[R].high) R = i;
+    let B = L;
+    for (let i = L; i <= R; i++) if (c[i].low < c[B].low) B = i;
+    const rimL = c[L].high;
+    const rimR = c[R].high;
+    const depth = 1 - c[B].low / rimL;
+    let floor = Infinity;
+    let over = false;
+    for (let i = R + 1; i < n - 1; i++) {
+      floor = Math.min(floor, c[i].low);
+      if (c[i].close > Math.max(rimL, rimR)) over = true;
+    }
+    const half = rimR - (rimR - c[B].low) * 0.5;
+    if (R <= n - 4 && R >= n - 28 && depth >= 0.12 && depth <= 0.4 && B - L >= 15 && R - B >= 15 && rimR >= rimL * 0.95 && rimR <= rimL * 1.05 && !over && floor >= half && last.low >= half) {
+      const rim = Math.max(rimL, rimR);
+      out.push({
+        key: 'cupHandle',
+        name: '컵앤핸들',
+        dir: 'up',
+        status: last.close > rim ? '손잡이 돌파' : '손잡이 형성 중',
+        desc: `{rim}에서 ${(depth * 100).toFixed(0)}% 내려갔다가 다시 올라와 얕게 쉬어 가고 있습니다.`,
+        values: { rim, low: c[B].low },
+        lines: [[{ time: c[L].time, value: rim }, { time: last.time, value: rim }]],
+        marks: [{ time: c[L].time, text: '컵 왼쪽', pos: 'above' }, { time: c[B].time, text: '바닥', pos: 'below' }, { time: c[R].time, text: '컵 오른쪽', pos: 'above' }],
       });
     }
   }

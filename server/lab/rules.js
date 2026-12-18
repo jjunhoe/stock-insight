@@ -99,11 +99,15 @@ export const FEATURES = {
 };
 const OPS = { '>': (x, y) => x > y, '>=': (x, y) => x >= y, '<': (x, y) => x < y, '<=': (x, y) => x <= y };
 const SIGNALS = ['golden', 'dead', 'rsiHigh', 'rsiLow', 'volumeUp', 'volumeDown'];
-const PATTERNS = {
+export const PATTERNS = {
   doubleBottom: ['형성 중', '목선 돌파'],
   doubleTop: ['형성 중', '목선 이탈'],
   triangle: ['수렴 중', '위로 벗어남', '아래로 벗어남'],
   box: ['횡보 중', '상단 돌파', '하단 이탈'],
+  headShoulders: ['형성 중', '목선 이탈'],
+  invHeadShoulders: ['형성 중', '목선 돌파'],
+  flag: ['쉬어 가는 중', '상단 돌파'],
+  cupHandle: ['손잡이 형성 중', '손잡이 돌파'],
 };
 
 // 잘못된 규칙이면 이유를 던진다(밖에서 들어온 규칙을 믿지 않는다)
@@ -185,7 +189,7 @@ function patternStates(c, eligible) {
     while (hi < pv.highs.length && pv.highs[hi].i <= i - LAG) hi++;
     while (lo < pv.lows.length && pv.lows[lo].i <= i - LAG) lo++;
     if (i < 49 || !eligible(i)) continue;
-    const seen = { highs: pv.highs.slice(Math.max(0, hi - 2), hi), lows: pv.lows.slice(Math.max(0, lo - 2), lo) };
+    const seen = { highs: pv.highs.slice(Math.max(0, hi - 3), hi), lows: pv.lows.slice(Math.max(0, lo - 3), lo) };
     const now = new Set(patterns(c, seen, i + 1).map((p) => `${p.key}|${p.status}`));
     for (const key of now) {
       if (prev.has(key)) continue;
@@ -211,6 +215,10 @@ export const BASE_RULES = [
   r('tri_down', '삼각수렴 아래로 벗어남', 'down', '삼각수렴 뒤 종가가 마지막 저점 아래로 내려감', { pattern: 'triangle', status: '아래로 벗어남' }),
   r('box_up', '박스권 상단 돌파', 'up', '40일 박스권 위로 마감', { pattern: 'box', status: '상단 돌파' }),
   r('box_down', '박스권 하단 이탈', 'down', '40일 박스권 아래로 마감', { pattern: 'box', status: '하단 이탈' }),
+  r('hs_break', '헤드앤숄더 목선 이탈', 'down', '가운데가 가장 높은 고점 셋 뒤 종가가 목선 아래로 내려감', { pattern: 'headShoulders', status: '목선 이탈' }),
+  r('ihs_break', '역헤드앤숄더 목선 돌파', 'up', '가운데가 가장 낮은 저점 셋 뒤 종가가 목선을 넘음', { pattern: 'invHeadShoulders', status: '목선 돌파' }),
+  r('flag_up', '깃발 상단 돌파', 'up', '15봉 안에 15% 넘게 오른 뒤 얕게 쉬다가 깃대 끝을 넘어 마감', { pattern: 'flag', status: '상단 돌파' }),
+  r('cup_up', '컵앤핸들 손잡이 돌파', 'up', '둥근 바닥 뒤 얕게 쉬다가 컵 높이를 넘어 마감', { pattern: 'cupHandle', status: '손잡이 돌파' }),
   r('high20_vol', '20일 신고가 + 거래량 2배', 'up', '20일 최고가를 넘어 마감하고 거래량이 평균의 2배 이상', { all: [{ a: 'close', op: '>', b: 'high20' }, { a: 'volRatio', op: '>=', b: 2 }] }),
   r('high250', '52주 신고가 돌파', 'up', '250일 최고가를 넘어 마감', { all: [{ a: 'close', op: '>', b: 'high250' }] }),
   r('pullback20', '정배열 20일선 눌림목', 'up', '20일선>60일선>120일선에서 20일선에 닿고 그 위에서 양봉 마감', {
