@@ -14,6 +14,7 @@
     "videos": "node server/lab/youtube.js",
     "train": "node --max-old-space-size=10000 server/lab/learn.js",
     "volumes": "node server/lab/volume.js",
+    "shapes": "node server/lab/shapes.js",
     "daily": "node server/lab/prices.js kr && node server/lab/volume.js kr && node --max-old-space-size=10000 server/lab/learn.js kr"
   },
   "dependencies": {

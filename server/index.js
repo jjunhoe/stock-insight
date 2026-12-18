@@ -12,6 +12,7 @@ import { tradeRouter, isOwner, TradeError } from './broker/trade.js';
 import { startAuto } from './broker/auto.js';
 import { results as labResults } from './lab/verify.js';
 import { judge, MODES } from './lab/learn.js';
+import { shapeResults } from './lab/shapes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5380);
@@ -193,6 +194,15 @@ api.get(
   wrap(async (req, res) => {
     const mk = marketOf(req.query.market);
     res.json(mk === 'coin' ? { info: null, items: [] } : await labResults(mk));
+  }),
+);
+
+// ── 스스로 찾은 차트 모양과 그 성적 ──
+api.get(
+  '/lab/shapes',
+  wrap(async (req, res) => {
+    const mk = String(req.query.market);
+    res.json(mk === 'kr' || mk === 'us' ? await shapeResults(mk) : { k: 0, items: [] });
   }),
 );
 

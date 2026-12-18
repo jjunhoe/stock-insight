@@ -15,6 +15,7 @@ import { initDb, pool, q } from '../db.js';
 import { FEATURES, checkSpec, findSignals } from './rules.js';
 import { COST, MIN_PEERS, SPLIT, eligible, segments, summarizeHits, verdict } from './verify.js';
 import { loadBars, loadCodes } from './volume.js';
+import { assign, loadShapes } from './shapes.js';
 import { contributions, predict, train } from './gbdt.js';
 
 export const MODES = { short: 5, long: 60 };
@@ -170,6 +171,7 @@ async function buildMatrix(market) {
   const specs = rules.map((r) => r.spec);
   const codes = await loadCodes(market);
   if (!codes.length) throw new Error(`${market} 시세가 없습니다. 먼저 npm run prices, npm run volumes`);
+  const shapes = await loadShapes(market); // 스스로 찾은 모양 묶음(npm run shapes 를 아직 안 돌렸으면 없음)
   const parts = []; // 종목별 조각을 모았다가 한 번에 합친다
   let N = 0;
   let M = 0; // 봉 수(가격 안내 검증용)
@@ -193,6 +195,7 @@ async function buildMatrix(market) {
         sig,
         ret: HS.map((h) => Float32Array.from(at, (i) => (canBuy(i) ? ret(i, h) ?? NaN : NaN))),
         at,
+        shape: shapes && Uint8Array.from(at, ((own) => (i) => own[i] + 1)(assign(c, shapes))),
         sigma: pick(sg),
         band: HS.map((h) => {
           const out = BAND.map(() => new Float32Array(at.length));
@@ -269,6 +272,16 @@ async function buildMatrix(market) {
     }
     cols.push(out);
   });
+  if (shapes) {
+    // 모양 번호는 "시작보다 끝이 얼마나 높은가" 순이라 이웃 번호끼리 비슷하다. 0 = 모양 없음
+    const out = shared(Uint8Array, N);
+    let o = 0;
+    for (const p of parts) {
+      out.set(p.shape, o);
+      o += p.shape.length;
+    }
+    cols.push(out);
+  }
   const labels = HS.map((_, x) => {
     const ret = gather((p) => p.ret[x]);
     const y = shared(Float32Array, N);
@@ -302,7 +315,7 @@ async function buildMatrix(market) {
     }
     off += p.bars[0].length;
   }
-  const names = [...INPUTS.map(([name]) => ({ name })), ...rules.map((r) => ({ name: r.name, dir: r.dir, rule: true }))];
+  const names = [...INPUTS.map(([name]) => ({ name })), ...rules.map((r) => ({ name: r.name, dir: r.dir, rule: true })), ...(shapes ? [{ name: '최근 56일 모양', shape: true }] : [])];
   return { N, days, day, code, codes, start, byDay, cols, labels, names, rules, sigma, bars, pos, end };
 }
 
@@ -453,6 +466,7 @@ export async function trainMarket(market) {
         .map(({ w, f }) => {
           const b = cols[f][r.i];
           const nm = names[f];
+          if (nm.shape) return { name: nm.name, up: w > 0, shape: b ? b - 1 : null };
           return { name: nm.name, up: w > 0, ...(nm.rule ? { rule: true, ago: b ? SIGNAL_AGE - b : null } : { rank: b ? Math.round(((b - 1) / 62) * 100) : null }) };
         });
       return [market, h, codes[code[r.i]], Math.round((k / (out.length - 1)) * 1000) / 10, JSON.stringify(why)];

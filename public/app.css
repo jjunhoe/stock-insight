@@ -302,3 +302,7 @@ table.lab small { display: block; color: var(--muted); margin-top: 2px; }
 .bandbox .card .v.up { color: var(--up); }
 .bandbox .card .v.down { color: var(--down); }
 details > summary { cursor: pointer; margin: 8px 0; }
+
+.spark { width: 80px; height: 32px; color: var(--accent, #6b8cff); flex: none; }
+.shapecell { display: flex; align-items: center; gap: 10px; }
+.shapecell small { display: block; }

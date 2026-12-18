@@ -493,7 +493,9 @@ function renderJudge({ model: m, item: it, top }) {
   const good = m.verdict === 'pass';
   const avoid = m.avoid.verdict === 'pass';
   const why = (r) =>
-    r.rule
+    r.shape !== undefined
+      ? `${esc(r.name)} <small>${r.shape == null ? '없음' : `${r.shape + 1}번`}</small>`
+      : r.rule
       ? `${esc(r.name)} 신호 ${r.ago == null ? '없음' : r.ago ? `${r.ago}거래일 전` : '방금 뜸'}`
       : r.rank == null
         ? `${esc(r.name)} 자료 없음`
@@ -554,6 +556,7 @@ function renderJudge({ model: m, item: it, top }) {
 const VERDICT = { pass: ['통과', 0], weak: ['효과 불확실', 1], bad: ['손해', 2], few: ['자료 부족', 3] };
 let labH = state.mode === 'long' ? 60 : 5;
 let labData = null;
+let labShapes = null;
 $$('#labSeg button').forEach((b) => (b.onclick = () => {
   labH = Number(b.dataset.h);
   if (labData) renderLab(labData);
@@ -564,13 +567,48 @@ async function loadLab() {
   labData = null;
   box.innerHTML = '<p class="muted">불러오는 중…</p>';
   try {
-    const data = await api(`/lab/results?market=${mk}`);
+    const [data, shapes] = await Promise.all([api(`/lab/results?market=${mk}`), mk === 'coin' ? null : api(`/lab/shapes?market=${mk}`).catch(() => null)]);
     if (state.market !== mk) return;
+    labShapes = shapes;
     labData = data;
     renderLab(data);
   } catch (e) {
     if (state.market === mk) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
   }
+}
+// 스스로 찾은 모양: 묶음마다 작은 그림과, 그 모양에 새로 들어간 날 뒤의 성적
+const spark = (pts) => {
+  const lo = Math.min(...pts);
+  const hi = Math.max(...pts);
+  const xy = pts.map((v, i) => `${((i / (pts.length - 1)) * 76 + 2).toFixed(1)},${(30 - ((v - lo) / (hi - lo || 1)) * 26 - 2).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 80 32" aria-hidden="true"><polyline points="${xy}" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`;
+};
+function shapesHtml(sh) {
+  if (!sh?.items?.length) return '';
+  const pct = (v) => (v == null ? '-' : fmtPct(v * 100));
+  // 방향은 두 기간을 합쳐 더 나은 쪽을 보여 주되, 통과는 두 기간 모두 맞아야 한다
+  const rows = sh.items
+    .map((x) => {
+      const r = x.results[labH];
+      const dir = (r.up.confirm?.edge ?? -9) + (r.up.select?.edge ?? -9) >= (r.down.confirm?.edge ?? -9) + (r.down.select?.edge ?? -9) ? 'up' : 'down';
+      return { ...x, dir, ...r[dir] };
+    })
+    .sort((a, b) => VERDICT[a.verdict][1] - VERDICT[b.verdict][1] || (b.confirm?.edge ?? -9) - (a.confirm?.edge ?? -9));
+  const pass = rows.filter((x) => x.verdict === 'pass').length;
+  const edge = (p) => `<td class="${cls(p?.edge)}">${pct(p?.edge)}</td>`;
+  return `<h3>AI가 스스로 찾은 모양 <small class="muted">${sh.k}묶음 가운데 통과 ${pass}개</small></h3>
+    <p class="muted">최근 ${sh.span}거래일의 종가 흐름을 비슷한 것끼리 ${sh.k}묶음으로 나누고, 어떤 모양에 새로 들어간 다음 날 사서 ${labH}거래일째 판 결과를 쟀습니다. 사람이 이름 붙인 패턴이 아닙니다.</p>
+    <details ${pass ? 'open' : ''}><summary class="muted small">모양 ${rows.length}개 보기</summary>
+    <div class="tablewrap"><table class="lab">
+      <thead><tr><th>모양</th><th>판정</th><th>초과 수익<br>~2022</th><th>초과 수익<br>2023~</th><th>맞은 비율<br>2023~</th><th>신호 수</th></tr></thead>
+      <tbody>${rows
+        .map(
+          (x) => `<tr><td><span class="shapecell">${spark(x.points)}<span><b>${x.id + 1}번</b> <span class="${x.dir}">${x.dir === 'up' ? '상승 신호' : '하락 신호'}</span><small>전체의 ${fmtNum(x.share * 100, 1)}%</small></span></span></td>
+        <td><span class="verdict ${x.verdict}">${VERDICT[x.verdict][0]}</span></td>${edge(x.select)}${edge(x.confirm)}
+        <td>${x.confirm?.winRate == null ? '-' : `${fmtNum(x.confirm.winRate * 100, 1)}%`}</td><td>${fmtNum((x.select?.n || 0) + (x.confirm?.n || 0))}</td></tr>`,
+        )
+        .join('')}</tbody></table></div></details>
+    <p class="muted small">한꺼번에 ${fmtNum(sh.tests)}가지를 재므로 우연히 좋아 보이는 것이 섞입니다. 두 기간 모두 통과한 것만 표시했고, 그래도 0~1개는 우연일 수 있습니다.</p>`;
 }
 function renderLab({ info, items }) {
   $$('#labSeg button').forEach((b) => b.classList.toggle('on', Number(b.dataset.h) === labH));
@@ -605,7 +643,8 @@ function renderLab({ info, items }) {
       <li><b>통과</b>: 2022년까지와 2023년부터, 두 기간 모두 우연으로 보기 어려울 만큼 나은 규칙입니다. <b>손해</b>: 두 기간 모두 비용을 빼면 아무거나 산 것보다 못했습니다.</li>
       <li>지금 상장된 종목만 들어 있어, 사라진 종목의 손실이 빠진 만큼 실제보다 좋게 나올 수 있습니다.</li>
       <li>과거 성적이며 앞으로의 수익을 보장하지 않습니다.</li>
-    </ul>`;
+    </ul>
+    ${shapesHtml(labShapes)}`;
 }
 
 // ── 왼쪽 상위 목록 ──

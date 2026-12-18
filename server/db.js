@@ -221,6 +221,16 @@ const TABLES = [
     text VARCHAR(300) NOT NULL,
     at DATETIME NOT NULL
   )`,
+  // 스스로 찾은 차트 모양 묶음과 그 성적
+  `CREATE TABLE IF NOT EXISTS shape_clusters (
+    market ENUM('kr','us') NOT NULL,
+    id SMALLINT NOT NULL,
+    points JSON NOT NULL,
+    share DOUBLE NOT NULL,
+    results JSON NOT NULL,
+    run_at DATETIME NOT NULL,
+    PRIMARY KEY (market, id)
+  )`,
   // 가격 안내: 그날 종가 기준 매수가·매도가·손절가
   `CREATE TABLE IF NOT EXISTS ai_bands (
     market ENUM('kr','us') NOT NULL,
