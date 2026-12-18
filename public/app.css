@@ -296,3 +296,9 @@ table.lab small { display: block; color: var(--muted); margin-top: 2px; }
 
 .autobuy { width: 100%; max-width: 320px; margin: 4px 0 10px; }
 .lockmsg.small { font-size: 13px; padding: 9px 12px; }
+
+.autolog { list-style: none; margin: 6px 0 0; padding: 0; font-size: 13px; display: grid; gap: 4px; }
+.bandbox { margin-bottom: 18px; }
+.bandbox .card .v.up { color: var(--up); }
+.bandbox .card .v.down { color: var(--down); }
+details > summary { cursor: pointer; margin: 8px 0; }

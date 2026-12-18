@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { q } from '../db.js';
 import * as kis from './kis.js';
+import { attach } from './auto.js';
 
 const ENV = 'live';
 const DAY_ORDERS = 20;
@@ -167,16 +168,17 @@ export async function picks(mode) {
   const [m] = await q("SELECT DATE_FORMAT(score_d, '%Y-%m-%d') AS scoreD, metrics FROM ai_models WHERE market = 'kr' AND horizon = ?", [h]);
   if (!m) return { model: null, items: [] };
   const items = await q(
-    `SELECT s.code, p.name, s.pct, s.reasons, b.c AS close FROM ai_scores s
+    `SELECT s.code, p.name, s.pct, s.reasons, b.c AS close, a.buy_p, a.sell_p, a.stop_p FROM ai_scores s
        JOIN price_symbols p ON p.market = s.market AND p.code = s.code AND p.listed = 1
        JOIN price_bars b ON b.market = s.market AND b.code = s.code AND b.d = p.last_d
+       LEFT JOIN ai_bands a ON a.market = s.market AND a.horizon = s.horizon AND a.code = s.code
       WHERE s.market = 'kr' AND s.horizon = ? ORDER BY s.pct DESC, s.code LIMIT 150`,
     [h],
   );
   const x = typeof m.metrics === 'string' ? JSON.parse(m.metrics) : m.metrics;
   return {
-    model: { scoreD: m.scoreD, horizon: h, verdict: x.verdict, edge: x.confirm?.edge ?? null },
-    items: items.map((r) => ({ ...r, reasons: typeof r.reasons === 'string' ? JSON.parse(r.reasons) : r.reasons })),
+    model: { scoreD: m.scoreD, horizon: h, verdict: x.verdict, edge: x.confirm?.edge ?? null, band: x.band || null },
+    items: items.map(({ buy_p: buy, sell_p: sell, stop_p: stop, ...r }) => ({ ...r, reasons: typeof r.reasons === 'string' ? JSON.parse(r.reasons) : r.reasons, band: buy ? { buy, sell, stop } : null })),
   };
 }
 tradeRouter.get('/picks', wrap(async (req, res) => res.json(await picks(String(req.query.mode)))));
@@ -224,4 +226,20 @@ tradeRouter.post(
     await q("UPDATE trade_orders SET status = 'rejected', message = '주인이 앱에서 확인함' WHERE id = ? AND status IN ('sending', 'unknown')", [Number(req.body?.id) || 0]);
     res.json({ ok: true });
   }),
+);
+
+// 자동 매매: 켜고 끄는 것만 비밀번호를 받고, 그 뒤 주문은 위의 place() 검사를 그대로 지난다
+attach(
+  tradeRouter,
+  {
+    place: (o) => oneByOne(() => place(o)),
+    cancel: (o) => oneByOne(() => kis.cancel(ENV, o)),
+    account,
+    cash: async () => (await broker(() => kis.buyableKr(ENV, '005930'))).cash,
+    price: (code) => broker(() => kis.price(ENV, code)),
+    picks,
+    max: maxKrw,
+    lockReason,
+  },
+  { unlocked, wrap },
 );

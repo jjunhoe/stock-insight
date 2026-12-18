@@ -227,6 +227,7 @@ $$('.menu button').forEach((b) => (b.onclick = () => setTab(b.dataset.tab)));
 // ── 내 주문: 서버 주인에게만 보인다. 한도·잠금 검사는 전부 서버가 한다 ──
 let tradeInfo = null;
 let pickInfo = null; // { mode, model, items }
+let autoInfo = null; // 자동 매매 상태
 async function loadTrade() {
   const box = $('#tradeBox');
   if (!state.user?.owner) return setTab('chart');
@@ -238,6 +239,7 @@ async function loadTrade() {
     box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
     return;
   }
+  autoInfo = await api('/trade/auto').catch(() => null);
   if (state.market === 'kr' && pickInfo?.mode !== state.mode) {
     try {
       pickInfo = { mode: state.mode, ...(await api(`/trade/picks?mode=${state.mode}`)) };
@@ -306,7 +308,7 @@ function renderTrade() {
         <p class="muted small">적은 가격 또는 그보다 유리한 가격에만 체결됩니다(지정가). 국내 정규장은 평일 9:00~15:30입니다.</p>`
             : '<p class="muted">주문은 한국 주식만 됩니다. 위에서 한국을 누르고 종목을 고르세요.</p>'
         }
-        ${kr ? pickHtml(t) : ''}
+        ${kr ? autoHtml(t) + pickHtml(t) : ''}
       </div>
       <div>
         <h3>보유 종목</h3>
@@ -356,6 +358,18 @@ function renderTrade() {
     };
   }
   if ($('#autoBuy')) $('#autoBuy').onclick = () => buyPick(pickList());
+  if ($('#autoTurn')) $('#autoTurn').onclick = () => {
+    const name = MODE[state.mode].name;
+    const want = !autoInfo.on[state.mode];
+    confirmOrder({
+      title: want ? `${name} 자동 매매를 켭니다` : `${name} 자동 매매를 끕니다`,
+      text: want ? '켜 두는 동안 AI가 정한 가격으로 실제 주문이 자동으로 나갑니다.\n주문마다 비밀번호를 다시 묻지 않습니다.' : '걸어 둔 매수 주문은 취소합니다.\n이미 산 종목은 그대로 남으니 직접 파셔야 합니다.',
+      yes: want ? '자동 매매 켜기' : '자동 매매 끄기',
+      path: '/trade/auto',
+      body: { mode: state.mode, on: want },
+      done: `${name} 자동 매매를 ${want ? '켰습니다' : '껐습니다'}`,
+    });
+  };
   $$('#tradeBox [data-pick]').forEach((b) => (b.onclick = () => buyPick([pickList()[Number(b.dataset.pick)]])));
   $$('#tradeBox [data-cancel]').forEach((b) => (b.onclick = () => {
     const o = t.today[Number(b.dataset.cancel)];
@@ -370,6 +384,27 @@ function renderTrade() {
     }
   }));
 }
+// 자동 매매: 켜고 끄기, 맡은 종목, 한 일
+function autoHtml(t) {
+  const a = autoInfo;
+  if (!a) return '';
+  const name = MODE[state.mode].name;
+  const isOn = a.on[state.mode];
+  const band = pickInfo?.mode === state.mode ? pickInfo.model?.band : null;
+  const ST = { buying: '매수 대기', holding: '보유 중', closing: '파는 중', done: '끝', cancelled: '안 삼' };
+  const WHY = { target: '매도가에 팜', stop: '손절', time: '기간 만료', manual: '직접 정리', expired: '매수가까지 안 내려옴', off: '자동 매매를 꺼서 취소' };
+  const row = (p) => `<li><div class="grow"><div class="nm">${esc(p.name)} <small class="muted">${p.code} · ${MODE[p.mode].name}</small></div>
+      <div class="sub">매수 ${fmtPrice('kr', p.buy)} · 매도 ${fmtPrice('kr', p.sell)} · 손절 ${fmtPrice('kr', p.stop)}${p.sellBy ? ` · ${p.sellBy}까지` : ` · ${p.buyUntil}까지 대기`}</div></div>
+      <div class="r"><div>${ST[p.status]}</div>${p.reason ? `<div class="muted small">${WHY[p.reason] || ''}${p.entry && p.exitP ? ` ${fmtPct(((p.exitP - p.entry) / p.entry) * 100)}` : ''}</div>` : ''}</div></li>`;
+  const mine = a.positions.filter((p) => p.mode === state.mode);
+  return `<h3>${name} 자동 매매 <span class="verdict ${isOn ? 'pass' : 'few'}">${isOn ? '켜짐' : '꺼짐'}</span></h3>
+    ${band && band.verdict !== 'pass' ? `<p class="lockmsg small"><b>AI가 정한 가격대로 사고판 과거 성적이 검증을 통과하지 못했습니다(${VERDICT[band.verdict][0]}).</b> 켜면 실제 돈으로 주문이 나갑니다.</p>` : ''}
+    <button type="button" class="btn ${isOn ? '' : 'buy'} autobuy" id="autoTurn" ${t.locked && !isOn ? 'disabled' : ''}>${name} 자동 매매 ${isOn ? '끄기' : '켜기'}</button>
+    <p class="muted small">켜 두면 평일 9:00~15:20에 점수 상위 ${100 - a.minPct}% 가운데 살 수 있는 종목을 1주씩, ${a.maxPos}종목까지 AI 매수가에 주문합니다. 사지면 매도가에 팔고, 손절가 아래로 내려가거나 ${MODE[state.mode].days}거래일이 지나면 정리합니다. 사이트 한도와 하루 주문 수는 그대로 지킵니다. 서버를 끄거나 다시 켜면 자동 매매도 꺼집니다.</p>
+    ${mine.length ? `<ul class="rowlist">${mine.map(row).join('')}</ul>` : ''}
+    ${a.past.length ? `<details><summary class="muted small">끝난 거래 ${a.past.length}건</summary><ul class="rowlist">${a.past.map(row).join('')}</ul></details>` : ''}
+    ${a.log.length ? `<details ${isOn ? 'open' : ''}><summary class="muted small">자동 매매 기록</summary><ul class="autolog">${a.log.map((l) => `<li><span class="muted">${l.at} ${MODE[l.mode].name}</span> ${esc(l.text)}</li>`).join('')}</ul></details>` : ''}`;
+}
 function pickHtml(t) {
   const name = MODE[state.mode].name;
   const m = pickInfo?.mode === state.mode ? pickInfo.model : null;
@@ -382,7 +417,7 @@ function pickHtml(t) {
       list.length
         ? `<button type="button" class="btn buy autobuy" id="autoBuy" ${t.locked ? 'disabled' : ''}>${name} 자동 매수 — 1순위 1주</button>
       <ul class="rowlist">${list
-        .map((p, i) => `<li><div class="grow"><div class="nm">${esc(p.name)} <small class="muted">${p.code}</small></div><div class="sub">점수 ${Math.round(p.pct)}${why(p) ? ` · ${why(p)}` : ''}</div></div><div class="r">${fmtPrice('kr', p.close)}</div><button type="button" class="btn small" data-pick="${i}" ${t.locked ? 'disabled' : ''}>매수</button></li>`)
+        .map((p, i) => `<li><div class="grow"><div class="nm">${esc(p.name)} <small class="muted">${p.code}</small></div><div class="sub">점수 ${Math.round(p.pct)}${why(p) ? ` · ${why(p)}` : ''}</div>${p.band ? `<div class="sub">매수 ${fmtPrice('kr', p.band.buy)} · 매도 ${fmtPrice('kr', p.band.sell)} · 손절 ${fmtPrice('kr', p.band.stop)}</div>` : ''}</div><div class="r">${fmtPrice('kr', p.close)}</div><button type="button" class="btn small" data-pick="${i}" ${t.locked ? 'disabled' : ''}>매수</button></li>`)
         .join('')}</ul>
       <p class="muted small">살 수 있는 금액(${fmtPrice('kr', Math.min(t.left, t.cash))}) 안에서 점수가 높은 순서이고, 이미 가진 종목은 뺐습니다. 누르면 현재가 1주 주문 확인 창이 뜨고, 비밀번호를 넣어야 주문이 나갑니다. 파는 것은 직접 하셔야 합니다.</p>`
         : '<div class="empty">살 수 있는 금액 안에 드는 추천 종목이 없습니다.</div>'
@@ -468,6 +503,17 @@ function renderJudge({ model: m, item: it, top }) {
     <td class="${cls(x.select.edge)}">${pct(x.select.edge)}</td><td class="${cls(x.confirm.edge)}">${pct(x.confirm.edge)}</td><td>${pct(x.confirm.avgNet)}</td></tr>`;
   box.innerHTML = `
     ${good ? '' : `<p class="lockmsg"><b>이 ${name} AI는 아직 매수에 쓸 만큼 검증되지 않았습니다.</b> 높은 점수 종목이 앞으로 더 오른다고 보기에는 과거 성적이 부족합니다.${avoid && state.market === 'kr' ? ' 점수가 아주 낮은 종목이 나빴던 것은 두 기간 모두 확인됐습니다.' : ''}</p>`}
+    ${
+      it?.band
+        ? `<div class="bandbox"><h3>${name} 가격 안내 <small class="muted">${m.scoreD} 종가 ${fmtPrice(state.market, it.band.close)} 기준</small></h3>
+      <div class="cards">
+        <div class="card"><div class="k">매수가</div><div class="v">${fmtPrice(state.market, it.band.buy)}</div><div class="muted small">${fmtPct((it.band.buy / it.band.close - 1) * 100)} · ${m.band?.buyDays ?? '-'}거래일 안에 여기까지 내려오면</div></div>
+        <div class="card"><div class="k">매도가</div><div class="v up">${fmtPrice(state.market, it.band.sell)}</div><div class="muted small">매수가보다 ${fmtPct((it.band.sell / it.band.buy - 1) * 100)}</div></div>
+        <div class="card"><div class="k">손절가</div><div class="v down">${fmtPrice(state.market, it.band.stop)}</div><div class="muted small">매수가보다 ${fmtPct((it.band.stop / it.band.buy - 1) * 100)}</div></div>
+      </div>
+      ${m.band ? `<p class="muted small">점수 상위 2% 종목에 이렇게 주문했다면(2023년부터): 주문의 ${fmtNum(m.band.fill * 100, 0)}%가 사졌고, 산 것 가운데 ${fmtNum(m.band.exits.target * 100, 0)}%는 매도가에, ${fmtNum(m.band.exits.stop * 100, 0)}%는 손절로, ${fmtNum(m.band.exits.time * 100, 0)}%는 기간 만료로 팔렸습니다. 판정은 아래 성적표에 있습니다.</p>` : ''}</div>`
+        : ''
+    }
     <div class="judge">
       <div>
         <h3>${esc(item().name)} · ${name} 점수</h3>
@@ -490,7 +536,7 @@ function renderJudge({ model: m, item: it, top }) {
     ${top.length ? `<h3>점수가 높은 종목</h3><ul class="rowlist">${top.map((t, i) => `<li data-top="${i}"><div class="grow"><div class="nm">${esc(t.name)}</div><div class="sub">${esc(t.sym || t.code)} · ${esc(t.ex || '')}</div></div><div class="r">${fmtNum(t.pct)}</div></li>`).join('')}</ul>` : ''}
     <h3>AI 성적표</h3>
     <div class="tablewrap"><table class="lab"><thead><tr><th>따라 했다면</th><th>판정</th><th>초과 수익<br>${m.testFrom}~2022</th><th>초과 수익<br>2023~</th><th>평균 수익<br>2023~</th></tr></thead>
-      <tbody>${row('점수 상위 2% 사기', m)}${row('점수 하위 2% 피하기', m.avoid)}</tbody></table></div>
+      <tbody>${row('점수 상위 2% 사기', m)}${m.band ? row('상위 2%를 AI 가격대로 사고팔기', m.band) : ''}${row('점수 하위 2% 피하기', m.avoid)}</tbody></table></div>
     <ul class="labnote muted">
       <li>차트 지표와 매매 규칙 ${fmtNum(m.rules)}개(유튜브 영상에서 뽑은 규칙 포함)로 배웠습니다. 다음 날 시가에 사서 ${days}거래일째 종가에 판 결과이고, 왕복 비용 ${fmtNum(m.cost * 100, 2)}%를 뺐습니다.</li>
       <li>해마다 그 전 해까지의 자료로만 배운 AI가 매긴 점수로 쟀습니다.</li>

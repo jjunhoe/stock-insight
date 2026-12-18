@@ -87,6 +87,68 @@ const INPUTS = [
 ];
 const HS = Object.values(MODES);
 
+// ── 가격 안내: 얼마에 사고, 얼마에 팔고, 얼마에 손절할지 ──
+// 세 가지를 따로 배운다(모두 그날 종가 대비, 20일 가격 흔들림의 몇 배인지로):
+//   dip  앞으로 매수 대기일 동안의 최저가   → 매수가
+//   rise 앞으로 보유일 동안의 최고가        → 매도가
+//   drop 앞으로 보유일 동안의 최저가        → 손절가
+// 가격을 만드는 배수는 미리 고정했다. 성적을 보고 바꾸면 성적표가 무효다.
+export const BUY_DAYS = { 5: 2, 60: 5 }; // 매수 주문을 걸어 두는 거래일 수
+export const BAND = ['dip', 'rise', 'drop'];
+const BAND_CLIP = 15;
+export function bandLabels(c, i, sigma, h) {
+  const w = BUY_DAYS[h];
+  if (!(sigma > 0) || i + h >= c.length) return [NaN, NaN, NaN];
+  let dip = Infinity;
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (let j = i + 1; j <= i + h; j++) {
+    if (j <= i + w) dip = Math.min(dip, c[j].low);
+    hi = Math.max(hi, c[j].high);
+    lo = Math.min(lo, c[j].low);
+  }
+  return [dip, hi, lo].map((p) => Math.max(-BAND_CLIP, Math.min(BAND_CLIP, (p / c[i].close - 1) / sigma)));
+}
+// 예측(흔들림의 배수) → 가격. 매수가는 종가보다 낮게, 매도가는 매수가보다 1% 이상 높게, 손절가는 매수가보다 3% 이상 낮게
+export function bandPrices(close, sigma, { dip, rise, drop }) {
+  const buy = close * (1 + Math.max(-0.25, Math.min(-0.002, dip * sigma)));
+  const sell = Math.max(close * (1 + 0.75 * rise * sigma), buy * 1.01);
+  const stop = Math.max(close * 0.5, Math.min(close * (1 + 1.5 * drop * sigma), buy * 0.97));
+  return { buy, sell, stop };
+}
+// 그 가격대로 주문했다면. p = 신호가 난 봉, end = 이어진 구간의 끝.
+// 반환: null = 매수가까지 안 내려와 안 삼, undefined = 아직 결과를 모름, 아니면 { r, exit, days }
+// 같은 날 손절가와 매도가에 둘 다 닿으면 손절로 친다(불리한 쪽). 산 날에는 매도가에 닿아도 판 것으로 치지 않는다
+export function simTrade(O, H, L, C, p, end, { buy, sell, stop, w, h }) {
+  let f = -1;
+  for (let j = p + 1; j <= p + w && j < end; j++) {
+    if (L[j] <= buy) {
+      f = j;
+      break;
+    }
+  }
+  if (f < 0) return p + w < end ? null : undefined;
+  const entry = Math.min(O[f], buy);
+  const out = (price, exit, j) => ({ r: Math.min(1, price / entry - 1), exit, days: j - f });
+  for (let j = f; j <= f + h; j++) {
+    if (j >= end) return undefined;
+    if (j > f && O[j] <= stop) return out(O[j], 'stop', j);
+    if (L[j] <= stop) return out(Math.min(stop, entry), 'stop', j);
+    if (j > f && O[j] >= sell) return out(O[j], 'target', j);
+    if (j > f && H[j] >= sell) return out(sell, 'target', j);
+    if (j === f + h) return out(C[j], 'time', j);
+  }
+  return undefined;
+}
+// 호가 단위(한국). 매수·손절은 내리고 매도는 올려 맞춘다
+export const tickKr = (p) => (p < 2000 ? 1 : p < 5000 ? 5 : p < 20000 ? 10 : p < 50000 ? 50 : p < 200000 ? 100 : p < 500000 ? 500 : 1000);
+export function roundBand(market, b) {
+  if (market !== 'kr') return { buy: Math.floor(b.buy * 100) / 100, sell: Math.ceil(b.sell * 100) / 100, stop: Math.floor(b.stop * 100) / 100 };
+  const dn = (p) => Math.floor(p / tickKr(p)) * tickKr(p);
+  const up = (p) => Math.ceil(p / tickKr(p)) * tickKr(p);
+  return { buy: dn(b.buy), sell: up(b.sell), stop: dn(b.stop) };
+}
+
 // 한 구간(이어진 봉)의 모든 봉에서 입력값을 만든다. 그 봉까지만 보고 계산된다
 export function inputs(c) {
   const closes = c.map((x) => x.close);
@@ -110,6 +172,7 @@ async function buildMatrix(market) {
   if (!codes.length) throw new Error(`${market} 시세가 없습니다. 먼저 npm run prices, npm run volumes`);
   const parts = []; // 종목별 조각을 모았다가 한 번에 합친다
   let N = 0;
+  let M = 0; // 봉 수(가격 안내 검증용)
   for (let k = 0; k < codes.length; k++) {
     for (const c of segments(await loadBars(market, codes[k]), market)) {
       const { ok, canBuy, ret } = eligible(c, market);
@@ -122,14 +185,24 @@ async function buildMatrix(market) {
         for (const i of hits) for (let j = i; j < Math.min(c.length, i + SIGNAL_AGE); j++) age[j] = SIGNAL_AGE - (j - i);
         return Uint8Array.from(at, (i) => age[i]);
       });
+      const sg = vol(20)(c);
       parts.push({
         code: k,
         day: Int32Array.from(at, (i) => c[i].day),
         x: inputs(c).map(pick),
         sig,
         ret: HS.map((h) => Float32Array.from(at, (i) => (canBuy(i) ? ret(i, h) ?? NaN : NaN))),
+        at,
+        sigma: pick(sg),
+        band: HS.map((h) => {
+          const out = BAND.map(() => new Float32Array(at.length));
+          at.forEach((i, r) => bandLabels(c, i, sg[i], h).forEach((v, b) => (out[b][r] = v)));
+          return out;
+        }),
+        bars: ['open', 'high', 'low', 'close'].map((key) => Float32Array.from(c, (x) => x[key])),
       });
       N += at.length;
+      M += c.length;
     }
     if ((k + 1) % 1000 === 0) console.log(`[${market}] 자료 ${k + 1}/${codes.length}`);
   }
@@ -207,8 +280,30 @@ async function buildMatrix(market) {
     });
     return { ret, y, mean };
   });
+  // 가격 안내용: 정답(흔들림의 배수), 그날의 흔들림, 그리고 "그 가격에 주문했다면"을 따져 볼 원래 봉
+  labels.forEach((l, x) => {
+    l.band = BAND.map((_, b) => {
+      const y = shared(Float32Array, N);
+      y.set(gather((p) => p.band[x][b]));
+      return y;
+    });
+  });
+  const sigma = gather((p) => p.sigma);
+  const bars = [0, 1, 2, 3].map(() => new Float32Array(M));
+  const pos = new Int32Array(N);
+  const end = new Int32Array(N);
+  let row = 0;
+  let off = 0;
+  for (const p of parts) {
+    p.bars.forEach((a, k) => bars[k].set(a, off));
+    for (const i of p.at) {
+      pos[row] = off + i;
+      end[row++] = off + p.bars[0].length;
+    }
+    off += p.bars[0].length;
+  }
   const names = [...INPUTS.map(([name]) => ({ name })), ...rules.map((r) => ({ name: r.name, dir: r.dir, rule: true }))];
-  return { N, days, day, code, codes, start, byDay, cols, labels, names, rules };
+  return { N, days, day, code, codes, start, byDay, cols, labels, names, rules, sigma, bars, pos, end };
 }
 
 // 학습 한 번 = 일꾼 하나. cut 보다 앞선 날 중 결과(h일 뒤)까지 cut 전에 끝난 행만 배운다
@@ -220,7 +315,7 @@ function job(data) {
     w.once('exit', (c) => c && reject(new Error(`학습 일꾼 종료 ${c}`)));
   });
 }
-function work({ cols, y, day, cut, testEnd, h, pred, explain }) {
+function work({ cols, y, day, cut, testEnd, h, pred, explain, at }) {
   let n = 0;
   for (let i = 0; i < day.length; i++) if (day[i] + h < cut && !Number.isNaN(y[i])) n++;
   const every = Math.max(1, n / MAX_TRAIN);
@@ -232,6 +327,7 @@ function work({ cols, y, day, cut, testEnd, h, pred, explain }) {
     if (seen++ >= m * every) rows[m++] = i;
   }
   const model = train(cols, y, rows.subarray(0, m));
+  if (at) return { n: m, p: at.map((i) => predict(model, cols, i)) };
   if (explain) return { n: m, scores: explain.map((i) => ({ i, p: predict(model, cols, i), why: Array.from(contributions(model, cols, i)) })) };
   for (let i = 0; i < day.length; i++) if (day[i] >= cut && day[i] < testEnd) pred[i] = predict(model, cols, i);
   return { n: m };
@@ -269,6 +365,40 @@ export function score({ days, start, byDay, pred, ret, mean, cost, horizon }) {
   return { ...judge(hits, 'up'), avoid: judge(low, 'down'), tenth: tenth.map((g) => (g.n ? g.s / g.n : null)) };
 }
 
+// 가격 안내대로 주문했다면: 날마다 점수 상위 종목에 매수가 주문을 걸고, 사지면 매도가·손절가·기간 만료로 판다
+export function scoreBand({ days, start, byDay, pred, band, sigma, pos, end, bars, mean, cost, horizon }) {
+  const [O, H, L, C] = bars;
+  const w = BUY_DAYS[horizon];
+  const hits = { select: [], confirm: [] };
+  const stat = { orders: 0, filled: 0, target: 0, stop: 0, time: 0, days: 0 };
+  for (let d = 0; d < days.length; d++) {
+    const rows = byDay.slice(start[d], start[d + 1]).filter((i) => !Number.isNaN(pred[i]) && band.every((b) => !Number.isNaN(b[i])) && sigma[i] > 0);
+    if (rows.length < MIN_PEERS || Number.isNaN(mean[d])) continue;
+    rows.sort((a, b) => pred[b] - pred[a]);
+    const top = Math.max(3, Math.round(rows.length * TOP));
+    const part = days[d] < SPLIT ? 'select' : 'confirm';
+    for (let k = 0; k < top; k++) {
+      const i = rows[k];
+      const price = bandPrices(C[pos[i]], sigma[i], { dip: band[0][i], rise: band[1][i], drop: band[2][i] });
+      const t = simTrade(O, H, L, C, pos[i], end[i], { ...price, w, h: horizon });
+      if (t === undefined) continue;
+      if (part === 'confirm') stat.orders++;
+      if (!t) continue;
+      hits[part].push({ day: days[d], r: t.r });
+      if (part === 'confirm') {
+        stat.filled++;
+        stat[t.exit]++;
+        stat.days += t.days;
+      }
+    }
+  }
+  const dayNo = new Map(days.map((x, i) => [x, i]));
+  const base = (x) => mean[dayNo.get(x)];
+  const [select, confirm] = ['select', 'confirm'].map((p) => summarizeHits(hits[p], base, { dir: 'up', cost, horizon }));
+  const f = stat.filled || 1;
+  return { select, confirm, verdict: verdict(select, confirm), buyDays: w, fill: stat.orders ? stat.filled / stat.orders : null, exits: { target: stat.target / f, stop: stat.stop / f, time: stat.time / f }, holdDays: stat.days / f };
+}
+
 const dash = (d) => `${String(d).slice(0, 4)}-${String(d).slice(4, 6)}-${String(d).slice(6, 8)}`;
 
 export async function trainMarket(market) {
@@ -288,10 +418,17 @@ export async function trainMarket(market) {
   const tasks = [];
   const preds = HS.map(() => shared(Float32Array, N).fill(NaN));
   const finals = [];
+  const bandPreds = HS.map(() => BAND.map(() => shared(Float32Array, N).fill(NaN)));
+  const bandFinals = HS.map(() => []);
   HS.forEach((h, x) => {
     const common = { cols, y: labels[x].y, day, h };
     for (let yr = FIRST_TEST; yr <= lastYear; yr++) tasks.push(() => job({ ...common, cut: dayAt(yr * 10000), testEnd: dayAt((yr + 1) * 10000), pred: preds[x] }));
     tasks.push(async () => (finals[x] = await job({ ...common, cut: days.length + h, explain: lastRows })));
+    BAND.forEach((_, b) => {
+      const band = { ...common, y: labels[x].band[b] };
+      for (let yr = FIRST_TEST; yr <= lastYear; yr++) tasks.push(() => job({ ...band, cut: dayAt(yr * 10000), testEnd: dayAt((yr + 1) * 10000), pred: bandPreds[x][b] }));
+      tasks.push(async () => (bandFinals[x][b] = (await job({ ...band, cut: days.length + h, at: lastRows })).p));
+    });
   });
   const total = tasks.length;
   let done = 0;
@@ -320,12 +457,23 @@ export async function trainMarket(market) {
         });
       return [market, h, codes[code[r.i]], Math.round((k / (out.length - 1)) * 1000) / 10, JSON.stringify(why)];
     });
+    const band = scoreBand({ days, start, byDay, pred: preds[x], band: bandPreds[x], sigma: M.sigma, pos: M.pos, end: M.end, bars: M.bars, mean: labels[x].mean, cost: COST[market], horizon: h });
+    const bandRows = lastRows.flatMap((i, j) => {
+      const close = M.bars[3][M.pos[i]];
+      const p = { dip: bandFinals[x][0][j], rise: bandFinals[x][1][j], drop: bandFinals[x][2][j] };
+      if (!(M.sigma[i] > 0) || Object.values(p).some((v) => !Number.isFinite(v))) return [];
+      const r = roundBand(market, bandPrices(close, M.sigma[i], p));
+      return r.buy > 0 && r.stop > 0 && r.stop < r.buy && r.buy < r.sell ? [[market, h, codes[code[i]], close, r.buy, r.sell, r.stop]] : [];
+    });
+    s.band = band;
     const metrics = { ...s, trainRows: finals[x].n, rules: M.rules.length, symbols: rows.length, top: TOP, cost: COST[market], fromD: dash(days[0]), testFrom: FIRST_TEST };
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
       await conn.query('DELETE FROM ai_scores WHERE market = ? AND horizon = ?', [market, h]);
       await conn.query('INSERT INTO ai_scores (market, horizon, code, pct, reasons) VALUES ?', [rows]);
+      await conn.query('DELETE FROM ai_bands WHERE market = ? AND horizon = ?', [market, h]);
+      if (bandRows.length) await conn.query('INSERT INTO ai_bands (market, horizon, code, close, buy_p, sell_p, stop_p) VALUES ?', [bandRows]);
       await conn.query('REPLACE INTO ai_models (market, horizon, score_d, metrics, trained_at) VALUES (?)', [[market, h, dash(days[last]), JSON.stringify(metrics), now]]);
       await conn.commit();
     } catch (e) {
@@ -335,7 +483,7 @@ export async function trainMarket(market) {
       conn.release();
     }
     const f = (p) => `초과 ${((p.edge ?? 0) * 100).toFixed(2)}% t ${p.t?.toFixed(1)} 평균 ${((p.avgNet ?? 0) * 100).toFixed(2)}% 승률 ${((p.winRate ?? 0) * 100).toFixed(1)}% n ${p.n}`;
-    console.log(`[${market}] ${h}일 AI → 상위 ${s.verdict} · 하위 ${s.avoid.verdict}\n   상위 ~2022  ${f(s.select)}\n   상위 2023~  ${f(s.confirm)}\n   하위 ~2022  ${f(s.avoid.select)}\n   하위 2023~  ${f(s.avoid.confirm)}\n   10등분(높은 점수부터) ${s.tenth.map((e) => ((e ?? 0) * 100).toFixed(2)).join(' ')}`);
+    console.log(`[${market}] ${h}일 AI → 상위 ${s.verdict} · 하위 ${s.avoid.verdict}\n   상위 ~2022  ${f(s.select)}\n   상위 2023~  ${f(s.confirm)}\n   하위 ~2022  ${f(s.avoid.select)}\n   하위 2023~  ${f(s.avoid.confirm)}\n   10등분(높은 점수부터) ${s.tenth.map((e) => ((e ?? 0) * 100).toFixed(2)).join(' ')}\n   가격 안내 → ${band.verdict} · 체결 ${((band.fill ?? 0) * 100).toFixed(0)}% · 익절 ${(band.exits.target * 100).toFixed(0)}% 손절 ${(band.exits.stop * 100).toFixed(0)}% 만료 ${(band.exits.time * 100).toFixed(0)}% · 평균 ${band.holdDays.toFixed(1)}일\n   가격 ~2022  ${f(band.select)}\n   가격 2023~  ${f(band.confirm)}`);
   }
 }
 
@@ -344,6 +492,8 @@ export async function judge(market, horizon, code) {
   const [m] = await q("SELECT DATE_FORMAT(score_d, '%Y-%m-%d') AS scoreD, metrics, trained_at AS trainedAt FROM ai_models WHERE market = ? AND horizon = ?", [market, horizon]);
   if (!m) return { model: null, item: null, top: [] };
   const [item] = await q('SELECT pct, reasons FROM ai_scores WHERE market = ? AND horizon = ? AND code = ?', [market, horizon, code]);
+  const [band] = await q('SELECT close, buy_p AS buy, sell_p AS sell, stop_p AS stop FROM ai_bands WHERE market = ? AND horizon = ? AND code = ?', [market, horizon, code]);
+  if (item) item.band = band || null;
   const top =
     m.metrics.verdict === 'pass'
       ? await q(

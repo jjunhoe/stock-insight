@@ -192,6 +192,46 @@ const TABLES = [
     trained_at DATETIME NOT NULL,
     PRIMARY KEY (market, horizon)
   )`,
+  // 자동 매매가 맡은 종목과 한 일
+  `CREATE TABLE IF NOT EXISTS auto_positions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    mode ENUM('short','long') NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    name VARCHAR(120) NOT NULL,
+    qty INT NOT NULL,
+    signal_d DATE NOT NULL,
+    buy_p INT NOT NULL,
+    sell_p INT NOT NULL,
+    stop_p INT NOT NULL,
+    buy_until DATE NOT NULL,
+    sell_by DATE NULL,
+    status ENUM('buying','holding','closing','done','cancelled') NOT NULL,
+    order_no VARCHAR(20) NULL,
+    order_d DATE NULL,
+    entry INT NULL,
+    exit_p INT NULL,
+    reason VARCHAR(20) NULL,
+    touched BIGINT NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    KEY (status), KEY (mode, signal_d)
+  )`,
+  `CREATE TABLE IF NOT EXISTS auto_log (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    mode ENUM('short','long') NOT NULL,
+    text VARCHAR(300) NOT NULL,
+    at DATETIME NOT NULL
+  )`,
+  // 가격 안내: 그날 종가 기준 매수가·매도가·손절가
+  `CREATE TABLE IF NOT EXISTS ai_bands (
+    market ENUM('kr','us') NOT NULL,
+    horizon SMALLINT NOT NULL,
+    code VARCHAR(20) NOT NULL,
+    close DOUBLE NOT NULL,
+    buy_p DOUBLE NOT NULL,
+    sell_p DOUBLE NOT NULL,
+    stop_p DOUBLE NOT NULL,
+    PRIMARY KEY (market, horizon, code)
+  )`,
   `CREATE TABLE IF NOT EXISTS ai_scores (
     market ENUM('kr','us') NOT NULL,
     horizon SMALLINT NOT NULL,

@@ -9,6 +9,7 @@ import { initDb, q } from './db.js';
 import * as market from './market.js';
 import * as ai from './ai.js';
 import { tradeRouter, isOwner, TradeError } from './broker/trade.js';
+import { startAuto } from './broker/auto.js';
 import { results as labResults } from './lab/verify.js';
 import { judge, MODES } from './lab/learn.js';
 
@@ -379,3 +380,4 @@ await initDb();
 await q('DELETE FROM sessions WHERE expires_at < NOW()');
 setInterval(() => checkAlerts().catch((e) => console.error('알림 검사 실패', e.message)), 30_000);
 app.listen(PORT, () => console.log(`stock-insight http://localhost:${PORT}`));
+startAuto(); // 주인이 화면에서 켜기 전에는 아무 주문도 내지 않는다
