@@ -13,6 +13,7 @@ import { startAuto } from './broker/auto.js';
 import { results as labResults } from './lab/verify.js';
 import { judge, MODES } from './lab/learn.js';
 import { shapeResults } from './lab/shapes.js';
+import { judgeCoin } from './coin/judge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 5380);
@@ -203,6 +204,16 @@ api.get(
   wrap(async (req, res) => {
     const mk = String(req.query.market);
     res.json(mk === 'kr' || mk === 'us' ? await shapeResults(mk) : { k: 0, items: [] });
+  }),
+);
+
+// ── 코인 AI: 지금 15분봉 차트를 보고 롱·숏·쉬기 ──
+api.get(
+  '/coin/judge',
+  wrap(async (req, res) => {
+    const sym = String(req.query.sym || '').toUpperCase();
+    if (!/^[A-Z0-9]{2,10}$/.test(sym)) throw new HttpError(400, '종목을 골라 주세요');
+    res.json(await judgeCoin(sym));
   }),
 );
 

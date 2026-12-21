@@ -310,3 +310,11 @@ details > summary { cursor: pointer; margin: 8px 0; }
 .spark { width: 80px; height: 32px; color: var(--accent, #6b8cff); flex: none; }
 .shapecell { display: flex; align-items: center; gap: 10px; }
 .shapecell small { display: block; }
+
+.coinside { font-size: 28px; font-weight: 700; margin: 6px 0 12px; }
+.coinside small { font-size: 13px; font-weight: 400; color: var(--muted, #8b949e); margin-left: 8px; }
+.coinside.up { color: var(--up, #f0465a); }
+.coinside.down { color: var(--down, #3d8bff); }
+.coinbar { display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 10px; margin: 6px 0; }
+.coinbar .jbar i.up { background: var(--up, #f0465a); }
+.coinbar .jbar i.down { background: var(--down, #3d8bff); }

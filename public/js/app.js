@@ -183,6 +183,7 @@ async function loadMine() {
 function setMarket(m) {
   state.market = m;
   document.body.dataset.market = m;
+  renderMode();
   $$('.markets [data-market]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.market === m)));
   $('#q').value = '';
   $('#q').placeholder = `${MARKET_NAME[m]} 종목 검색`;
@@ -464,7 +465,7 @@ const MODE = {
 };
 function renderMode() {
   $$('.modes button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode)));
-  $('#judgeTab').textContent = `${MODE[state.mode].name} AI`;
+  $('#judgeTab').textContent = state.market === 'coin' ? '코인 AI' : `${MODE[state.mode].name} AI`;
 }
 $$('.modes button').forEach((b) => (b.onclick = () => {
   if (b.dataset.mode === state.mode) return;
@@ -477,10 +478,90 @@ $$('.modes button').forEach((b) => (b.onclick = () => {
   setTab(ses().tab);
 }));
 
+// ── 코인 AI: 바이낸스 선물 15분봉으로 롱·숏·쉬기 ──
+let coinTimer = null;
+async function loadCoinJudge() {
+  const key = itemKey();
+  const box = $('#judgeBox');
+  clearTimeout(coinTimer);
+  if (!box.dataset.coin) box.innerHTML = '<p class="muted">불러오는 중…</p>';
+  try {
+    const out = await api(`/coin/judge?sym=${encodeURIComponent(item().sym || '')}`);
+    if (key !== itemKey() || state.market !== 'coin') return;
+    renderCoinJudge(out);
+    box.dataset.coin = '1';
+    // 화면을 보고 있는 동안 1분마다 다시 묻는다
+    coinTimer = setTimeout(() => state.market === 'coin' && ses().tab === 'judge' && !document.hidden && loadCoinJudge(), 60_000);
+  } catch (e) {
+    if (key === itemKey()) box.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+  }
+}
+function renderCoinJudge({ model: m, item: it, symbols }) {
+  const box = $('#judgeBox');
+  if (!m) return void (box.innerHTML = '<p class="muted">아직 학습한 코인 AI가 없습니다.</p>');
+  const mt = m.metrics;
+  const usd = (v) => `$${fmtNum(v, v >= 1000 ? 1 : v >= 10 ? 2 : v >= 1 ? 3 : 5)}`;
+  const pct = (v, d = 2) => (v == null ? '-' : `${v > 0 ? '+' : ''}${(v * 100).toFixed(d)}%`);
+  const hm = (t) => new Date(t).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const SIDE = { long: ['롱', 'up', '오를 쪽'], short: ['숏', 'down', '내릴 쪽'] };
+  const good = mt.all.verdict === 'pass';
+  const hours = (mt.rule.H * 15) / 60;
+  let head;
+  if (!it) {
+    head = `<div class="empty">${symbols?.includes(item().sym) ? '최근 7일 시세가 빠짐없이 있어야 판단할 수 있습니다. 잠시 뒤 다시 봐 주세요.' : `이 종목은 코인 AI 대상이 아닙니다. 대상: ${(symbols || []).join(', ')}`}</div>`;
+  } else {
+    const s = it.side && SIDE[it.side];
+    const lv = it[it.side || it.lean];
+    const gap = (v) => pct(v / it.close - 1);
+    const bar = (k) => {
+      const x = it[k];
+      const fill = Math.max(0, Math.min(100, (x.pred / (x.thr || 1)) * 100));
+      return `<div class="coinbar"><span>${SIDE[k][0]}</span><div class="jbar"><i class="${SIDE[k][1]}" style="width:${x.thr > 0 ? fill : x.over >= 0 ? 100 : 0}%"></i></div><small>${x.over >= 0 ? '신호 선 넘음' : `예측 ${pct(x.pred, 3)} · 신호 선 ${pct(x.thr, 3)}`}</small></div>`;
+    };
+    head = `
+      <h3>${esc(item().name)} · 지금 판단 <small class="muted">${hm(it.t)}에 끝난 15분봉 기준 · 바이낸스 선물 ${esc(item().sym)}USDT ${usd(it.close)}</small></h3>
+      <div class="coinside ${s ? s[1] : ''}">${s ? `${s[0]} <small>${s[2]}으로 들어갈 자리</small>` : '쉬기 <small>지금은 들어갈 자리가 아닙니다</small>'}</div>
+      ${
+        s
+          ? `<div class="bandbox"><div class="cards">
+          <div class="card"><div class="k">들어갈 값</div><div class="v">${usd(it.close)}</div><div class="muted small">다음 봉 시작 값 근처</div></div>
+          <div class="card"><div class="k">익절</div><div class="v up">${usd(lv.target)}</div><div class="muted small">${gap(lv.target)}</div></div>
+          <div class="card"><div class="k">손절</div><div class="v down">${usd(lv.stop)}</div><div class="muted small">${gap(lv.stop)}</div></div>
+        </div></div>
+        <p class="muted small">익절·손절 어느 쪽에도 닿지 않으면 ${hm(it.until)}(${hours}시간 뒤)에 정리합니다. 원화 거래소 값은 이 비율(%)을 그대로 적용해 보시면 됩니다.</p>`
+          : `<p class="muted small">더 가까운 쪽은 ${SIDE[it.lean][0]}입니다. 신호가 뜨면 익절 ${gap(lv.target)}, 손절 ${gap(lv.stop)} 자리가 됩니다.</p>`
+      }
+      ${bar('long')}${bar('short')}
+      <h3>판단을 움직인 이유 <small class="muted">${SIDE[it.lean][0]} 쪽 기준</small></h3>
+      <ul class="jwhy">${it.why.map((r) => `<li><span class="${r.up ? 'up' : 'down'}">${r.up ? '올림' : '내림'}</span>${esc(r.name)} <small>과거 대비 ${r.rank >= 50 ? `높은 쪽 ${100 - r.rank}%` : `낮은 쪽 ${r.rank}%`}</small></li>`).join('') || '<li class="muted">뚜렷한 이유가 없습니다.</li>'}</ul>`;
+  }
+  const row = (name, p) => `<tr><td><b>${name}</b></td><td><span class="verdict ${p.verdict}">${VERDICT[p.verdict][0]}</span></td>
+    <td class="${cls(p.select.edge)}">${pct(p.select.edge, 3)}</td><td class="${cls(p.confirm.edge)}">${pct(p.confirm.edge, 3)}</td>
+    <td>${p.confirm.win == null ? '-' : `${fmtNum(p.confirm.win * 100, 1)}%`}</td><td>${fmtNum(p.select.n + p.confirm.n)}</td></tr>`;
+  const ex = mt.all.confirm.exits;
+  box.innerHTML = `
+    <p class="lockmsg"><b>${good ? '이 코인 AI의 신호는 두 기간 모두 과거 성적이 플러스였습니다.' : '이 코인 AI는 아직 돈을 걸 만큼 검증되지 않았습니다.'}</b>
+      ${good ? '과거 성적이며 앞으로의 수익을 보장하지 않습니다.' : '신호대로 거래했을 때 과거 성적이 기준을 넘지 못했습니다. 화면의 방향은 참고로만 봐 주세요.'}</p>
+    ${head}
+    <h3>신호대로 거래했다면 <small class="muted">거래 한 번의 평균 수익(비용 ${pct(mt.rule.COST, 2).replace('+', '')} 뺀 값)</small></h3>
+    <div class="tablewrap"><table class="lab">
+      <thead><tr><th>신호</th><th>판정</th><th>평균<br>${mt.firstYear}~${Number(mt.split.slice(0, 4)) - 1}</th><th>평균<br>${mt.split.slice(0, 4)}~</th><th>이긴 비율<br>${mt.split.slice(0, 4)}~</th><th>거래 수</th></tr></thead>
+      <tbody>${row('롱·숏 전체', mt.all)}${row('롱만', mt.long)}${row('숏만', mt.short)}</tbody></table></div>
+    <p class="muted small">해마다: ${mt.byYear.map((y) => `${y.year}년 <span class="${cls(y.edge)}">${pct(y.edge, 3)}</span>(${fmtNum(y.n)}번)`).join(' · ')}</p>
+    <ul class="labnote muted">
+      <li>바이낸스 선물 15분봉 ${fmtNum(mt.rows)}개(${mt.symbols.length}종목, ${esc(mt.from)}~)로 배웠습니다. 해마다 그 해 이전 자료로만 배워 그 해를 맞힌 결과입니다.</li>
+      <li>신호 다음 봉 시작 값에 들어가 익절(평소 흔들림의 ${mt.rule.TP}배)·손절(${mt.rule.SL}배)·${hours}시간 만료 중 먼저 오는 데서 나옵니다. ${mt.split.slice(0, 4)}년부터는 익절 ${Math.round(ex.target * 100)}%, 손절 ${Math.round(ex.stop * 100)}%, 만료 ${Math.round(ex.time * 100)}%였습니다.</li>
+      <li>아무 때나 들어갔다면 평균은 롱 ${pct(mt.base.long.confirm, 3)}, 숏 ${pct(mt.base.short.confirm, 3)}였습니다(${mt.split.slice(0, 4)}년부터).</li>
+      <li>배율(레버리지)을 쓰면 수익과 손실이 그 배수만큼 커집니다. 펀딩비는 계산에 넣지 않았습니다.</li>
+      <li>지금 큰 종목만 골라 배웠기 때문에 과거 성적이 실제보다 좋게 나왔을 수 있습니다. 이 화면은 분석이며 주문을 내지 않습니다.</li>
+    </ul>`;
+}
+
 async function loadJudge() {
   const key = `${itemKey()}:${state.mode}`;
   const box = $('#judgeBox');
-  if (state.market === 'coin') return void (box.innerHTML = '<p class="muted">코인은 AI 대상이 아닙니다. 한국·미국 주식에서 볼 수 있습니다.</p>');
+  if (state.market === 'coin') return loadCoinJudge();
+  delete box.dataset.coin;
   box.innerHTML = '<p class="muted">불러오는 중…</p>';
   try {
     const out = await api(`/lab/judge?${itemQuery(item(), { mode: state.mode })}`);
