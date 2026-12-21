@@ -261,6 +261,10 @@ table.lab small { display: block; color: var(--muted); margin-top: 2px; }
 .labnote { margin: 14px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
 
 /* 내 주문 */
+.envbar { margin: 0 0 12px; padding: 12px 14px; border-radius: 10px; border: 1px solid var(--accent); }
+.envbar b { font-size: 18px; margin-right: 8px; }
+.envbar.live { border-color: var(--up); }
+.envbar.live b { color: var(--up); }
 .lockmsg { padding: 12px 14px; border: 1px solid rgba(245, 179, 1, .4); border-radius: 10px; background: rgba(245, 179, 1, .08); }
 .tradeform { display: grid; gap: 10px; max-width: 320px; }
 .tradeform label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; }

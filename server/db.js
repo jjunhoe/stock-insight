@@ -267,6 +267,16 @@ export async function initDb() {
     timezone: 'Z',
   });
   for (const sql of TABLES) await pool.query(sql);
+  // 모의·실전 구분이 없던 때의 주문 기록은 모두 실전이었다
+  for (const t of ['trade_orders', 'auto_positions', 'auto_log']) {
+    const [cols] = await pool.query(`SHOW COLUMNS FROM ${t} LIKE 'env'`);
+    if (cols.length) continue;
+    try {
+      await pool.query(`ALTER TABLE ${t} ADD COLUMN env ENUM('live','paper') NOT NULL DEFAULT 'live' AFTER id`);
+    } catch (e) {
+      if (e.code !== 'ER_DUP_FIELDNAME') throw e; // 다른 프로세스가 방금 넣었다
+    }
+  }
 }
 
 export async function q(sql, params = []) {

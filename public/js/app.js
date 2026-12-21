@@ -249,6 +249,8 @@ async function loadTrade() {
   }
   if (ses().tab === 'trade' && !document.activeElement?.closest('#tradeForm')) renderTrade();
 }
+const paper = () => tradeInfo?.env !== 'live';
+const moneyWord = () => (paper() ? '모의투자로' : '실제 돈으로');
 // 지금 살 수 있는 돈 안에 드는 추천 종목(점수 높은 순)
 const PICK_SHOW = 5;
 function pickList() {
@@ -270,7 +272,7 @@ async function buyPick(list) {
     }
     if (!(price > 0) || price > budget) continue; // 어제 종가로는 됐지만 지금 값으로는 돈이 모자람: 다음 종목
     return confirmOrder({
-      title: `${MODE[state.mode].name} AI 추천 종목을 실제 돈으로 매수합니다`,
+      title: `${MODE[state.mode].name} AI 추천 종목을 ${moneyWord()} 매수합니다`,
       text: `${p.name} (${p.code}) · ${MODE[state.mode].name} 점수 ${Math.round(p.pct)}\n현재가 ${fmtPrice('kr', price)} × 1주 = ${fmtPrice('kr', price)}`,
       yes: '매수 주문',
       path: '/trade/order',
@@ -288,7 +290,8 @@ function renderTrade() {
   const ORDER = { accepted: '접수됨', rejected: '거절됨', unknown: '확인 필요', sending: '보내는 중' };
   const stateOf = (o) => (o.rejected ? '거절됨' : o.cancelled ? '취소됨' : o.left > 0 ? (o.filled ? `일부 체결 ${o.filled}/${o.qty}` : '체결 대기') : '체결됨');
   $('#tradeBox').innerHTML = `
-    ${t.locked ? `<p class="lockmsg"><b>실제 주문이 잠겨 있습니다.</b> ${esc(t.locked)}</p>` : ''}
+    <p class="envbar ${paper() ? 'paper' : 'live'}"><b>${paper() ? '모의투자' : '실전 계좌'}</b> ${paper() ? '가짜 돈으로 연습합니다. 실제 돈은 나가지 않습니다.' : t.locked ? '실제 계좌를 보고 있습니다. 주문은 잠겨 있습니다.' : '실제 돈으로 주문이 나갑니다.'}</p>
+    ${t.locked ? `<p class="lockmsg"><b>${paper() ? '모의' : '실제'} 주문이 잠겨 있습니다.</b> ${esc(t.locked)}</p>` : ''}
     <div class="cards">
       <div class="card"><div class="k">주문 가능 현금</div><div class="v">${fmtPrice('kr', t.cash)}</div></div>
       <div class="card"><div class="k">사이트 한도</div><div class="v">${fmtPrice('kr', t.max)}</div></div>
@@ -348,7 +351,7 @@ function renderTrade() {
       const qty = Number(form.qty.value);
       const word = side === 'buy' ? '매수' : '매도';
       confirmOrder({
-        title: `실제 돈으로 ${word}합니다`,
+        title: `${moneyWord()} ${word}합니다`,
         text: `${it.name} (${it.code})\n${fmtPrice('kr', price)} × ${fmtNum(qty)}주 = ${fmtPrice('kr', price * qty)}`,
         yes: `${word} 주문`,
         path: '/trade/order',
@@ -363,7 +366,7 @@ function renderTrade() {
     const want = !autoInfo.on[state.mode];
     confirmOrder({
       title: want ? `${name} 자동 매매를 켭니다` : `${name} 자동 매매를 끕니다`,
-      text: want ? '켜 두는 동안 AI가 정한 가격으로 실제 주문이 자동으로 나갑니다.\n주문마다 비밀번호를 다시 묻지 않습니다.' : '걸어 둔 매수 주문은 취소합니다.\n이미 산 종목은 그대로 남으니 직접 파셔야 합니다.',
+      text: want ? `켜 두는 동안 AI가 정한 가격으로 ${paper() ? '모의' : '실제'} 주문이 자동으로 나갑니다.\n주문마다 비밀번호를 다시 묻지 않습니다.` : '걸어 둔 매수 주문은 취소합니다.\n이미 산 종목은 그대로 남으니 직접 파셔야 합니다.',
       yes: want ? '자동 매매 켜기' : '자동 매매 끄기',
       path: '/trade/auto',
       body: { mode: state.mode, on: want },
@@ -398,7 +401,7 @@ function autoHtml(t) {
       <div class="r"><div>${ST[p.status]}</div>${p.reason ? `<div class="muted small">${WHY[p.reason] || ''}${p.entry && p.exitP ? ` ${fmtPct(((p.exitP - p.entry) / p.entry) * 100)}` : ''}</div>` : ''}</div></li>`;
   const mine = a.positions.filter((p) => p.mode === state.mode);
   return `<h3>${name} 자동 매매 <span class="verdict ${isOn ? 'pass' : 'few'}">${isOn ? '켜짐' : '꺼짐'}</span></h3>
-    ${band && band.verdict !== 'pass' ? `<p class="lockmsg small"><b>AI가 정한 가격대로 사고판 과거 성적이 검증을 통과하지 못했습니다(${VERDICT[band.verdict][0]}).</b> 켜면 실제 돈으로 주문이 나갑니다.</p>` : ''}
+    ${band && band.verdict !== 'pass' ? `<p class="lockmsg small"><b>AI가 정한 가격대로 사고판 과거 성적이 검증을 통과하지 못했습니다(${VERDICT[band.verdict][0]}).</b> 켜면 ${moneyWord()} 주문이 나갑니다.</p>` : ''}
     <button type="button" class="btn ${isOn ? '' : 'buy'} autobuy" id="autoTurn" ${t.locked && !isOn ? 'disabled' : ''}>${name} 자동 매매 ${isOn ? '끄기' : '켜기'}</button>
     <p class="muted small">켜 두면 평일 9:00~15:20에 점수 상위 ${100 - a.minPct}% 가운데 살 수 있는 종목을 1주씩, ${a.maxPos}종목까지 AI 매수가에 주문합니다. 사지면 매도가에 팔고, 손절가 아래로 내려가거나 ${MODE[state.mode].days}거래일이 지나면 정리합니다. 사이트 한도와 하루 주문 수는 그대로 지킵니다. 서버를 끄거나 다시 켜면 자동 매매도 꺼집니다.</p>
     ${mine.length ? `<ul class="rowlist">${mine.map(row).join('')}</ul>` : ''}
@@ -424,6 +427,7 @@ function pickHtml(t) {
     }`;
 }
 function confirmOrder({ title, text, yes, path, body, done }) {
+  const env = tradeInfo.env; // 확인 창을 연 순간의 모의·실전. 서버 설정과 다르면 서버가 거절한다
   const dlg = $('#orderDlg');
   const form = $('#orderForm');
   $('#orderTitle').textContent = title;
@@ -436,7 +440,7 @@ function confirmOrder({ title, text, yes, path, body, done }) {
     e.preventDefault();
     $('#orderYes').disabled = true;
     try {
-      await api(path, { method: 'POST', body: { ...body, pin: form.pin.value } });
+      await api(path, { method: 'POST', body: { ...body, env, pin: form.pin.value } });
       dlg.close();
       document.activeElement?.blur();
       toast(done);

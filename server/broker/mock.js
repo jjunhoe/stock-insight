@@ -21,7 +21,7 @@ export function startMock(port = 0) {
         if (s.mode === 'drop') return req.socket.destroy();
         if (s.mode === 'reject') return send({ rt_cd: '7', msg_cd: 'APBK0919', msg1: '장운영일자가 주문일과 상이합니다' });
         const no = String(s.sent.length).padStart(10, '0');
-        s.orders.unshift({ odno: no, ord_gno_brno: '00950', sll_buy_dvsn_cd: req.headers.tr_id === 'TTTC0012U' ? '02' : '01', pdno: body.PDNO, prdt_name: '시험종목', ord_qty: body.ORD_QTY, ord_unpr: body.ORD_UNPR, tot_ccld_qty: '0', avg_prvs: '0', rmn_qty: body.ORD_QTY, rjct_qty: '0', cncl_yn: 'N', cnc_cfrm_qty: '0', ord_tmd: '100000' });
+        s.orders.unshift({ odno: no, ord_gno_brno: '00950', sll_buy_dvsn_cd: req.headers.tr_id.endsWith('TTC0012U') ? '02' : '01', pdno: body.PDNO, prdt_name: '시험종목', ord_qty: body.ORD_QTY, ord_unpr: body.ORD_UNPR, tot_ccld_qty: '0', avg_prvs: '0', rmn_qty: body.ORD_QTY, rjct_qty: '0', cncl_yn: 'N', cnc_cfrm_qty: '0', ord_tmd: '100000' });
         return ok({ output: { ODNO: no, KRX_FWDG_ORD_ORGNO: '00950' } });
       }
       if (p.endsWith('/order-rvsecncl')) {

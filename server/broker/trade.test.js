@@ -11,11 +11,16 @@ Object.assign(process.env, {
   KIS_LIVE_APP_KEY: 'mock-key',
   KIS_LIVE_APP_SECRET: 'mock-secret',
   KIS_LIVE_ACCOUNT: '0000000001',
+  KIS_PAPER_APP_KEY: 'mock-paper-key',
+  KIS_PAPER_APP_SECRET: 'mock-paper-secret',
+  KIS_PAPER_ACCOUNT: '9999999901',
   DB_NAME: 'stock_insight_test',
   OWNER_EMAIL: 'owner@example.test',
   TRADE_PIN: '135790',
   TRADE_MAX_KRW: '10000',
   TRADE_LIVE: '1',
+  TRADE_ENV: 'live',
+  TRADE_PAPER_MAX_KRW: '',
 });
 const db = await import('../db.js');
 const { tradeRouter, isOwner, TradeError } = await import('./trade.js');
@@ -40,6 +45,8 @@ after(async () => {
 beforeEach(async () => {
   user = { email: 'owner@example.test' };
   Object.assign(mock.state, { price: 1000, cash: 50_000, holdings: [], orders: [], sent: [], mode: 'ok' });
+  process.env.TRADE_ENV = 'live';
+  process.env.KIS_PAPER_APP_KEY = 'mock-paper-key';
   process.env.TRADE_LIVE = '1';
   process.env.TRADE_PIN = '135790';
   process.env.SECONDARY_PIN = '246802';
@@ -47,7 +54,7 @@ beforeEach(async () => {
 });
 
 const send = async (path, body, headers = {}) => {
-  const res = await fetch(`${base}/trade${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify(body) });
+  const res = await fetch(`${base}/trade${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: base, ...headers }, body: JSON.stringify({ env: process.env.TRADE_ENV === 'live' ? 'live' : 'paper', ...body }) });
   return { status: res.status, ...(await res.json()) };
 };
 const buy = (x = {}, h) => send('/order', { nonce: crypto.randomUUID(), side: 'buy', code: '005930', price: 1000, qty: 5, pin: '135790', ...x }, h);
@@ -174,6 +181,41 @@ test('AI 추천은 모드별로 점수 높은 순서이고, 주인만 본다', a
   assert.equal(mock.state.sent.length, 0); // 추천을 보는 것만으로는 주문이 나가지 않는다
 });
 
+// ── 모의투자 ──
+test('모의투자가 기본이고, 실전 잠금과 상관없이 모의 계좌로만 나간다', async () => {
+  process.env.TRADE_LIVE = '0';
+  for (const v of ['', 'LIVE', 'paper']) {
+    process.env.TRADE_ENV = v;
+    mock.state.sent = [];
+    mock.state.orders = [];
+    assert.equal((await buy({ qty: 20 })).status, 200); // 실전 한도 1만 원이 아니라 모의 한도를 쓴다
+    assert.deepEqual([mock.state.sent[0].tr, mock.state.sent[0].CANO], ['VTTC0012U', '99999999']);
+  }
+  const st = await (await fetch(`${base}/trade/status`)).json();
+  assert.deepEqual([st.env, st.locked, st.max], ['paper', null, 10_000_000]);
+});
+test('모의 키가 없으면 실전 키로 대신하지 않고 막는다', async () => {
+  process.env.TRADE_ENV = 'paper';
+  process.env.KIS_PAPER_APP_KEY = '';
+  await blocked(buy({ qty: 1 }), 423);
+});
+test('화면과 서버의 모의·실전이 다르거나 빠져 있으면 주문하지 않는다', async () => {
+  await blocked(buy({ env: 'paper' }), 409);
+  await blocked(buy({ env: undefined }), 409);
+  process.env.TRADE_ENV = 'paper';
+  await blocked(buy({ env: 'live' }), 409);
+});
+test('모의에서 확인이 필요한 주문은 실전을 막지 않고, 기록도 섞이지 않는다', async () => {
+  process.env.TRADE_ENV = 'paper';
+  mock.state.mode = 'drop';
+  assert.equal((await buy({ qty: 1 })).status, 502);
+  mock.state.mode = 'ok';
+  assert.equal((await buy({ qty: 1 })).status, 409);
+  process.env.TRADE_ENV = 'live';
+  assert.equal((await buy({ qty: 1 })).status, 200);
+  assert.deepEqual((await db.q('SELECT env, status FROM trade_orders ORDER BY id')).map((x) => [x.env, x.status]), [['paper', 'unknown'], ['live', 'accepted']]);
+});
+
 // ── 자동 매매 ──
 const auto = await import('./auto.js');
 const AT = (iso) => auto.setClock(() => new Date(iso)); // 한국 시간 = UTC + 9
@@ -285,6 +327,18 @@ test('자동 매매: 보유 기간이 끝나면 팔고, 끄면 걸어 둔 매수
   assert.deepEqual([mock.state.orders[0].cncl_yn, (await pos()).status, (await pos()).reason], ['Y', 'cancelled', 'off']);
   await auto.tick();
   assert.equal(mock.state.sent.length, 1);
+});
+test('자동 매매: 모의에서 맡은 종목은 실전에서 보이지도 움직이지도 않는다', async () => {
+  await seedAuto();
+  process.env.TRADE_ENV = 'paper';
+  await turn('short', true);
+  await auto.tick();
+  assert.ok(mock.state.sent.length > 0 && mock.state.sent.every((o) => o.tr === 'VTTC0012U' && o.CANO === '99999999'));
+  assert.ok((await auto.status()).positions.length > 0);
+  await turn('short', false);
+  process.env.TRADE_ENV = 'live';
+  const st = await auto.status();
+  assert.deepEqual([st.positions.length, st.past.length, st.log.length], [0, 0, 0]);
 });
 test('자동 매매도 한도와 잠금을 넘지 못한다', async () => {
   await seedAuto();

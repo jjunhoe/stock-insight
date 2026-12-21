@@ -52,13 +52,13 @@ export function addWeekdays(ymd, n) {
 const D = (col, as) => `DATE_FORMAT(${col}, '%Y-%m-%d') AS ${as}`;
 const COLS = `id, mode, code, name, qty, ${D('signal_d', 'signalD')}, buy_p AS buy, sell_p AS sell, stop_p AS stop, ${D('buy_until', 'buyUntil')}, ${D('sell_by', 'sellBy')},
   status, order_no AS orderNo, ${D('order_d', 'orderD')}, entry, exit_p AS exitP, reason, touched`;
-const openPositions = () => q(`SELECT ${COLS} FROM auto_positions WHERE status IN ('buying', 'holding', 'closing') ORDER BY id`);
+const openPositions = () => q(`SELECT ${COLS} FROM auto_positions WHERE env = ? AND status IN ('buying', 'holding', 'closing') ORDER BY id`, [deps.env()]);
 async function set(p, fields) {
   const keys = Object.keys(fields);
   await pool.query(`UPDATE auto_positions SET ${keys.map((k) => `${k} = ?`).join(', ')}, touched = ? WHERE id = ?`, [...keys.map((k) => fields[k]), clock().getTime(), p.id]);
 }
 async function log(mode, text) {
-  await q('INSERT INTO auto_log (mode, text, at) VALUES (?, ?, ?)', [mode, String(text).slice(0, 300), new Date(clock().getTime())]);
+  await q('INSERT INTO auto_log (env, mode, text, at) VALUES (?, ?, ?, ?)', [deps.env(), mode, String(text).slice(0, 300), new Date(clock().getTime())]);
 }
 
 // 주문 한 건. 실패하면 기록만 하고, 같은 종목은 하루 세 번까지만 다시 시도한다
@@ -145,7 +145,7 @@ async function enter(mode, acc, now) {
   if (!model || tried[mode] === model.scoreD) return;
   tried[mode] = model.scoreD;
   if (now.ymd > addWeekdays(model.scoreD, 1)) return log(mode, `AI 점수가 ${model.scoreD} 기준이라 오래돼서 새로 사지 않습니다`);
-  const [{ n }] = await q('SELECT COUNT(*) AS n FROM auto_positions WHERE mode = ? AND signal_d = ?', [mode, model.scoreD]);
+  const [{ n }] = await q('SELECT COUNT(*) AS n FROM auto_positions WHERE env = ? AND mode = ? AND signal_d = ?', [deps.env(), mode, model.scoreD]);
   if (n) return;
   const open = await openPositions();
   const slots = maxPos() - open.filter((p) => p.mode === mode).length;
@@ -156,8 +156,8 @@ async function enter(mode, acc, now) {
   if (!list.length) return log(mode, `점수 상위 5% 가운데 ${won(per)} 안에서 살 수 있는 종목이 없습니다`);
   for (const x of list) {
     const { insertId } = await q(
-      `INSERT INTO auto_positions (mode, code, name, qty, signal_d, buy_p, sell_p, stop_p, buy_until, status, touched) VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, 'buying', ?)`,
-      [mode, x.code, x.name, model.scoreD, x.band.buy, x.band.sell, x.band.stop, addWeekdays(model.scoreD, BUY_DAYS[mode]), clock().getTime()],
+      `INSERT INTO auto_positions (env, mode, code, name, qty, signal_d, buy_p, sell_p, stop_p, buy_until, status, touched) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 'buying', ?)`,
+      [deps.env(), mode, x.code, x.name, model.scoreD, x.band.buy, x.band.sell, x.band.stop, addWeekdays(model.scoreD, BUY_DAYS[mode]), clock().getTime()],
     );
     const p = { id: insertId, mode, code: x.code, name: x.name, qty: 1 };
     await log(mode, `${x.name} 점수 ${Math.round(x.pct)} — 매수가 ${won(x.band.buy)}에 주문합니다(매도가 ${won(x.band.sell)}, 손절가 ${won(x.band.stop)})`);
@@ -225,8 +225,8 @@ async function turn(mode, want) {
 
 export async function status() {
   const open = await openPositions();
-  const past = await q(`SELECT ${COLS} FROM auto_positions WHERE status IN ('done', 'cancelled') ORDER BY id DESC LIMIT 10`);
-  const logs = await q("SELECT mode, text, DATE_FORMAT(CONVERT_TZ(at, '+00:00', '+09:00'), '%m-%d %H:%i') AS at FROM auto_log ORDER BY id DESC LIMIT 30");
+  const past = await q(`SELECT ${COLS} FROM auto_positions WHERE env = ? AND status IN ('done', 'cancelled') ORDER BY id DESC LIMIT 10`, [deps.env()]);
+  const logs = await q("SELECT mode, text, DATE_FORMAT(CONVERT_TZ(at, '+00:00', '+09:00'), '%m-%d %H:%i') AS at FROM auto_log WHERE env = ? ORDER BY id DESC LIMIT 30", [deps.env()]);
   return { on: isOn(), maxPos: maxPos(), minPct: MIN_PCT, positions: open, past, log: logs };
 }
 
